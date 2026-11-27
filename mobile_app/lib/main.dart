@@ -9,7 +9,7 @@ const silver = Color(0xFFD8E4ED);
 const services = [
   ('تعمیر یخچال', 'Refrigerator repair', Icons.kitchen_rounded),
   ('تعمیر سردخانه', 'Cold room repair', Icons.ac_unit_rounded),
-  ('تعمیر کولر گازی', 'Air conditioner', Icons.mode_cool_rounded),
+  ('تعمیر کولر گازی', 'Air conditioner', Icons.ac_unit_rounded),
   ('کمپرسور اسکرو و پیستونی', 'Compressors', Icons.settings_rounded),
   ('درایر تبریدی', 'Refrigerated dryer', Icons.filter_alt_rounded),
   ('لوازم گازسوز', 'Gas appliances', Icons.local_fire_department_rounded),
