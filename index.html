@@ -38,6 +38,16 @@ body.dark .form-note{color:#a9bdcc}
 body.dark .service{border-color:#29465d}
 body.dark .service:hover{border-color:#48cbd1}
 body.dark .theme-toggle{background:#e5f4fb;color:#09213a;border-color:#8baec5}
+
+/* Persian identity layer: subtle Persepolis-inspired geometry across the site */
+body{position:relative;background-color:var(--paper);background-image:radial-gradient(ellipse at 12% 18%,rgba(18,184,197,.075),transparent 34%),radial-gradient(ellipse at 88% 72%,rgba(13,43,77,.055),transparent 36%)}
+body:before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.20;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260' viewBox='0 0 260 260'%3E%3Cg fill='none' stroke='%230b7890' stroke-width='1.2' opacity='.42'%3E%3Cpath d='M130 18l18 18-18 18-18-18zM130 206l18 18-18 18-18-18zM18 130l18-18 18 18-18 18zM206 130l18-18 18 18-18 18z'/%3E%3Ccircle cx='130' cy='130' r='47'/%3E%3Ccircle cx='130' cy='130' r='57' stroke-dasharray='3 7'/%3E%3Cpath d='M130 76v108M76 130h108M92 92l76 76m0-76l-76 76'/%3E%3Cpath d='M24 24h34v9H33v25h-9zM236 24h-34v9h25v25h9zM24 236h34v-9H33v-25h-9zM236 236h-34v-9h25v-25h9z'/%3E%3C/g%3E%3Cg fill='none' stroke='%230d2b4d' stroke-width='1' opacity='.25'%3E%3Cpath d='M112 103h36l-4 9h-28zM116 112v35l-7 12h42l-7-12v-35M105 159h50v7h-50zM99 166h62v6H99zM108 172h44v8h-44zM116 180h28v6h-28z'/%3E%3C/g%3E%3C/svg%3E");background-size:260px 260px}
+header,main,footer{position:relative;z-index:1}
+body.dark{background-color:#081522;background-image:radial-gradient(ellipse at 12% 18%,rgba(18,184,197,.09),transparent 34%),radial-gradient(ellipse at 88% 72%,rgba(67,132,177,.08),transparent 36%)}
+body.dark:before{opacity:.30}
+.hero-art:after{content:"𐎠";position:absolute;bottom:12px;left:18px;font-size:34px;color:#b9e8ed;opacity:.24;font-family:serif}
+@media(max-width:520px){body:before{background-size:190px 190px;opacity:.13}body.dark:before{opacity:.20}}
+
 </style></head>
 <body>
 <header><div class="wrap nav"><a class="brand" href="#"><span class="mark">N</span><span class="brandtext">نوآوران سرویس<small>NOAVARAN SERVICE</small></span></a><nav class="links" id="links"><a href="#services" data-fa="خدمات" data-en="Services">خدمات</a><a href="#parts" data-fa="فروش قطعات" data-en="Parts shop">فروش قطعات</a><a href="#about" data-fa="درباره ما" data-en="About">درباره ما</a><a href="#request" data-fa="ثبت درخواست" data-en="Request service">ثبت درخواست</a><a href="#contact" data-fa="تماس با ما" data-en="Contact">تماس با ما</a></nav><div class="nav-actions"><button class="theme-toggle" id="themeToggle" type="button" aria-label="تغییر حالت روشن و تاریک" title="حالت شب">🌙</button><button class="lang" id="lang">EN</button><button class="menu" id="menu">☰</button></div></div></header>
