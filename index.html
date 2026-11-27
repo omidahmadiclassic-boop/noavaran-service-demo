@@ -17,9 +17,30 @@ section{padding:76px 0}.section-head{text-align:center;max-width:720px;margin:0 
 footer{background:#06162a;color:#c5d5e2;padding:35px 0}.foot{display:flex;justify-content:space-between;gap:20px;align-items:center}.foot small{color:#8da5b9}
 @media(max-width:800px){.links{display:none;position:absolute;top:76px;right:0;left:0;background:#071b35;padding:20px;flex-direction:column}.links.open{display:flex}.menu{display:block}.hero-grid,.about-grid{grid-template-columns:1fr}.hero{padding:55px 0}.hero-art{min-height:220px}.services{grid-template-columns:repeat(2,1fr)}.trust-grid{grid-template-columns:1fr}.contact-grid{grid-template-columns:1fr}.foot{flex-direction:column;text-align:center}}
 @media(max-width:520px){.services{grid-template-columns:1fr}.formbox{grid-template-columns:1fr;padding:20px}.field.full,.form-note,.formbox button{grid-column:auto}.hero h1{font-size:35px}.ticks{grid-template-columns:1fr}}
+
+.theme-toggle{background:transparent;color:#fff;border:1px solid #66809a;border-radius:9px;padding:8px 11px;cursor:pointer;font-size:17px;line-height:1}
+body.dark{background:#081522;color:#e3edf5}
+body.dark .trust{background:#101f2e;border-color:#26394b}
+body.dark .trust-item{color:#c0d0dc}
+body.dark .trust-item b{color:#e8f4fb}
+body.dark section:not(.hero):not(.request){background:#0b1b2b}
+body.dark .section-head h2,body.dark .about h2{color:#e7f2fa}
+body.dark .section-head p,body.dark .about p{color:#b4c5d3}
+body.dark .about{background:#0d2032}
+body.dark .tick,body.dark .contact-card{background:#14283a;border-color:#294155;color:#dce8f1}
+body.dark .contact-card b{color:#f0f7fc}
+body.dark .contact-card p{color:#b5c7d5}
+body.dark .formbox{background:#14283a;color:#e5eff7;border:1px solid #294155}
+body.dark .field label{color:#d8e6f0}
+body.dark .field input,body.dark .field select,body.dark .field textarea{background:#0c1c2b;color:#f1f6fa;border-color:#365066}
+body.dark .field input::placeholder,body.dark .field textarea::placeholder{color:#8da3b5}
+body.dark .form-note{color:#a9bdcc}
+body.dark .service{border-color:#29465d}
+body.dark .service:hover{border-color:#48cbd1}
+body.dark .theme-toggle{background:#e5f4fb;color:#09213a;border-color:#8baec5}
 </style></head>
 <body>
-<header><div class="wrap nav"><a class="brand" href="#"><span class="mark">N</span><span class="brandtext">نوآوران سرویس<small>NOAVARAN SERVICE</small></span></a><nav class="links" id="links"><a href="#services" data-fa="خدمات" data-en="Services">خدمات</a><a href="#about" data-fa="درباره ما" data-en="About">درباره ما</a><a href="#request" data-fa="ثبت درخواست" data-en="Request service">ثبت درخواست</a><a href="#contact" data-fa="تماس با ما" data-en="Contact">تماس با ما</a></nav><div class="nav-actions"><button class="lang" id="lang">EN</button><button class="menu" id="menu">☰</button></div></div></header>
+<header><div class="wrap nav"><a class="brand" href="#"><span class="mark">N</span><span class="brandtext">نوآوران سرویس<small>NOAVARAN SERVICE</small></span></a><nav class="links" id="links"><a href="#services" data-fa="خدمات" data-en="Services">خدمات</a><a href="#about" data-fa="درباره ما" data-en="About">درباره ما</a><a href="#request" data-fa="ثبت درخواست" data-en="Request service">ثبت درخواست</a><a href="#contact" data-fa="تماس با ما" data-en="Contact">تماس با ما</a></nav><div class="nav-actions"><button class="theme-toggle" id="themeToggle" type="button" aria-label="تغییر حالت روشن و تاریک" title="حالت شب">🌙</button><button class="lang" id="lang">EN</button><button class="menu" id="menu">☰</button></div></div></header>
 <main>
 <section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow" data-fa="خدمات فنی و تعمیرات تخصصی" data-en="PROFESSIONAL REPAIR & TECHNICAL SERVICES">خدمات فنی و تعمیرات تخصصی</div><h1 data-fa="تخصص، دقت و اطمینان در <span>هر تعمیر</span>" data-en="Expertise, precision and care in <span>every repair</span>">تخصص، دقت و اطمینان در <span>هر تعمیر</span></h1><p data-fa="از تجهیزات سرمایشی و لوازم خانگی تا کمپرسورها و ماشین‌آلات بسته‌بندی؛ نوآوران سرویس همراه مطمئن شما در عیب‌یابی و تعمیر تخصصی است." data-en="From cooling systems and home appliances to compressors and packaging machinery, Noavaran Service is your trusted partner for expert diagnostics and repairs.">از تجهیزات سرمایشی و لوازم خانگی تا کمپرسورها و ماشین‌آلات بسته‌بندی؛ نوآوران سرویس همراه مطمئن شما در عیب‌یابی و تعمیر تخصصی است.</p><div class="actions"><a class="btn primary" href="#request" data-fa="ثبت درخواست تعمیر" data-en="Request a repair">ثبت درخواست تعمیر</a><a class="btn outline" href="tel:+989128468437" data-fa="تماس مستقیم" data-en="Call us">تماس مستقیم</a></div></div><div class="hero-art"><div class="orbit"></div><div class="gear">⚙</div></div></div></section>
 <div class="trust"><div class="wrap trust-grid"><div class="trust-item"><span class="ic">✓</span><div><b data-fa="تعمیر تخصصی" data-en="Expert repairs">تعمیر تخصصی</b><span data-fa="برای تجهیزات خانگی و صنعتی" data-en="For home and industrial equipment">برای تجهیزات خانگی و صنعتی</span></div></div><div class="trust-item"><span class="ic">⌖</span><div><b data-fa="پوشش خدمات منعطف" data-en="Flexible service area">پوشش خدمات منعطف</b><span data-fa="تهران و شهرهای اطراف با هماهنگی" data-en="Tehran and nearby cities by arrangement">تهران و شهرهای اطراف با هماهنگی</span></div></div><div class="trust-item"><span class="ic">▤</span><div><b data-fa="برآورد پیش از تعمیر" data-en="Estimate before repair">برآورد پیش از تعمیر</b><span data-fa="اعلام هزینه پس از بررسی دستگاه" data-en="Cost estimate after inspection">اعلام هزینه پس از بررسی دستگاه</span></div></div></div></div>
@@ -43,7 +64,11 @@ const services=[
 let lang="fa";const cards=document.getElementById("serviceCards"),select=document.getElementById("serviceSelect");
 function renderServices(){cards.innerHTML="";select.innerHTML='<option value="">'+(lang==="fa"?"انتخاب خدمت":"Select a service")+'</option>';services.forEach(s=>{let c=document.createElement("article");c.className="service";c.style.setProperty("--photo",'url("'+s[5]+'")');c.innerHTML='<div class="ic">'+s[0]+'</div><h3>'+s[lang==="fa"?1:3]+'</h3><p>'+s[lang==="fa"?2:4]+'</p>';cards.appendChild(c);let o=document.createElement("option");o.textContent=s[lang==="fa"?1:3];select.appendChild(o)})}
 function setLang(){document.documentElement.lang=lang;document.documentElement.dir=lang==="fa"?"rtl":"ltr";document.querySelectorAll("[data-fa]").forEach(el=>{el.innerHTML=el.dataset[lang]});document.getElementById("lang").textContent=lang==="fa"?"EN":"FA";renderServices()}
-document.getElementById("lang").addEventListener("click",()=>{lang=lang==="fa"?"en":"fa";setLang()});
+const themeToggle=document.getElementById("themeToggle");
+function setTheme(dark){document.body.classList.toggle("dark",dark);themeToggle.textContent=dark?"☀️":"🌙";themeToggle.title=dark?(lang==="fa"?"حالت روز":"Light mode"):(lang==="fa"?"حالت شب":"Dark mode");themeToggle.setAttribute("aria-label",themeToggle.title);try{localStorage.setItem("noavaran-theme",dark?"dark":"light")}catch(e){}}
+let savedTheme="light";try{savedTheme=localStorage.getItem("noavaran-theme")||"light"}catch(e){}setTheme(savedTheme==="dark");
+themeToggle.addEventListener("click",()=>setTheme(!document.body.classList.contains("dark")));
+document.getElementById("lang").addEventListener("click",()=>{lang=lang==="fa"?"en":"fa";setLang();setTheme(document.body.classList.contains("dark"))});
 document.getElementById("menu").addEventListener("click",()=>document.getElementById("links").classList.toggle("open"));
 document.querySelectorAll(".links a").forEach(a=>a.addEventListener("click",()=>document.getElementById("links").classList.remove("open")));
 document.getElementById("requestForm").addEventListener("submit",e=>{e.preventDefault();const name=document.getElementById("customerName").value.trim(),phone=document.getElementById("customerPhone").value.trim(),service=select.value,city=document.getElementById("customerCity").value.trim(),issue=document.getElementById("customerIssue").value.trim();const title=(lang==="fa"?"درخواست تعمیر آزمایشی: ":"Demo service request: ")+name+" - "+service;const body=(lang==="fa"?"## درخواست خدمات نوآوران سرویس\n\n":"## Noavaran Service request\n\n")+"- "+(lang==="fa"?"نام":"Name")+": "+name+"\n- "+(lang==="fa"?"تلفن":"Phone")+": "+phone+"\n- "+(lang==="fa"?"خدمت":"Service")+": "+service+"\n- "+(lang==="fa"?"شهر":"City")+": "+(city||"-")+"\n\n### "+(lang==="fa"?"شرح مشکل":"Issue description")+"\n"+(issue||"-")+"\n\n"+(lang==="fa"?"این یک درخواست آزمایشی است که از فرم سایت ارسال شده است.":"This is a test request submitted from the website form.");const url="https://github.com/omidahmadiclassic-boop/noavaran-service-demo/issues/new?title="+encodeURIComponent(title)+"&body="+encodeURIComponent(body);window.open(url,"_blank","noopener");});
