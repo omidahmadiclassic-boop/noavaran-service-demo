@@ -85,8 +85,8 @@ async function readBody(req) {
  * attachment table that is new to this API.
  */
 async function initializeDatabase() {
-  // Idempotent, additive initialization: create missing tables only.
-  // Existing rows and existing tables are never dropped or overwritten.
+  // Additive-only migration. Preserve the pre-existing normalized business
+  // schema; do not recreate or assume columns on customers/services/requests.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id BIGSERIAL PRIMARY KEY,
@@ -104,61 +104,40 @@ async function initializeDatabase() {
       description TEXT
     );
     CREATE TABLE IF NOT EXISTS user_roles (
-      user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      role_id BIGINT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+      user_id BIGINT NOT NULL,
+      role_id BIGINT NOT NULL,
       PRIMARY KEY (user_id, role_id)
     );
-    CREATE TABLE IF NOT EXISTS customers (
+    CREATE TABLE IF NOT EXISTS customer_accounts (
       id BIGSERIAL PRIMARY KEY,
-      full_name VARCHAR(150) NOT NULL,
-      phone VARCHAR(30) NOT NULL,
-      city VARCHAR(100),
-      address TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS services (
-      id BIGSERIAL PRIMARY KEY,
-      title_fa VARCHAR(200) NOT NULL,
-      title_en VARCHAR(200),
-      description_fa TEXT,
-      description_en TEXT,
+      customer_id BIGINT NOT NULL UNIQUE,
+      phone VARCHAR(30) NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT NOT NULL,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      revoked_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS service_prices (
       id BIGSERIAL PRIMARY KEY,
-      service_id BIGINT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      service_id BIGINT NOT NULL,
       item_title VARCHAR(200) NOT NULL,
       min_price NUMERIC(14,2),
       max_price NUMERIC(14,2),
       currency VARCHAR(10) NOT NULL DEFAULT 'IRR',
       note TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       CHECK (min_price IS NULL OR min_price >= 0),
       CHECK (max_price IS NULL OR max_price >= 0),
       CHECK (min_price IS NULL OR max_price IS NULL OR min_price <= max_price)
-    );
-    CREATE TABLE IF NOT EXISTS service_requests (
-      id BIGSERIAL PRIMARY KEY,
-      tracking_code VARCHAR(40) NOT NULL UNIQUE,
-      customer_id BIGINT NOT NULL REFERENCES customers(id),
-      service_id BIGINT REFERENCES services(id),
-      description TEXT,
-      status VARCHAR(30) NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'approved', 'in_progress', 'completed', 'cancelled')),
-      assigned_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
-      preferred_time TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS request_status_history (
-      id BIGSERIAL PRIMARY KEY,
-      request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
-      old_status VARCHAR(30),
-      new_status VARCHAR(30) NOT NULL,
-      changed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
-      note TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS telegram_users (
       id BIGSERIAL PRIMARY KEY,
@@ -181,7 +160,7 @@ async function initializeDatabase() {
     );
     CREATE TABLE IF NOT EXISTS telegram_notifications (
       id BIGSERIAL PRIMARY KEY,
-      request_id BIGINT REFERENCES service_requests(id) ON DELETE SET NULL,
+      request_id BIGINT,
       chat_id BIGINT NOT NULL,
       message_type VARCHAR(50) NOT NULL,
       status VARCHAR(20) NOT NULL DEFAULT 'pending'
@@ -192,7 +171,7 @@ async function initializeDatabase() {
     );
     CREATE TABLE IF NOT EXISTS audit_logs (
       id BIGSERIAL PRIMARY KEY,
-      actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      actor_user_id BIGINT,
       action VARCHAR(100) NOT NULL,
       entity_type VARCHAR(80),
       entity_id BIGINT,
@@ -201,7 +180,7 @@ async function initializeDatabase() {
     );
     CREATE TABLE IF NOT EXISTS request_attachments (
       id UUID PRIMARY KEY,
-      request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      request_id BIGINT NOT NULL,
       original_name VARCHAR(255) NOT NULL,
       mime_type VARCHAR(120) NOT NULL,
       size_bytes BIGINT NOT NULL,
@@ -219,6 +198,8 @@ async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_history_request ON request_status_history(request_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_status ON telegram_notifications(status);
     CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx ON request_attachments(request_id);
+    CREATE INDEX IF NOT EXISTS idx_customer_accounts_phone ON customer_accounts(phone);
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
   `);
 
   await pool.query(`
@@ -229,26 +210,6 @@ async function initializeDatabase() {
       ('viewer', 'فقط مشاهده')
     ON CONFLICT (name) DO NOTHING;
   `);
-
-  const services = [
-    ['تعمیر یخچال خانگی و فروشگاهی', 'Home & commercial refrigerator repair', 'تعمیر و عیب‌یابی انواع یخچال و فریزر خانگی و تجاری', 'Diagnostics and repair for domestic and commercial refrigerators.'],
-    ['تعمیر سردخانه', 'Cold room repair', 'بررسی و تعمیر سیستم‌های سردخانه و تجهیزات برودتی', 'Service and repair for cold-storage systems.'],
-    ['تعمیر کولر گازی', 'Air conditioner repair', 'عیب‌یابی و سرویس سیستم‌های تهویه مطبوع', 'Diagnostics and maintenance for air-conditioning systems.'],
-    ['تعمیر کمپرسور اسکرو و پیستونی', 'Screw & piston compressor repair', 'تعمیر تخصصی کمپرسورهای صنعتی اسکرو و پیستونی', 'Specialist repair for industrial screw and piston compressors.'],
-    ['تعمیر درایر تبریدی', 'Refrigerated air dryer repair', 'بررسی و تعمیر درایرهای تبریدی و سیستم هوای فشرده', 'Repair for refrigerated air dryers and compressed-air systems.'],
-    ['تعمیر لوازم گازسوز', 'Gas appliance repair', 'تعمیر اجاق گاز، فر، بخاری و آبگرمکن', 'Repair for cookers, ovens, heaters and water heaters.'],
-    ['تعمیر لباسشویی', 'Washing machine repair', 'عیب‌یابی و تعمیر ماشین‌های لباسشویی', 'Diagnostics and repair for washing machines.'],
-    ['تعمیر فر برقی، هود و توستر', 'Electric oven, hood & toaster repair', 'تعمیر لوازم برقی آشپزخانه', 'Repair for electric kitchen appliances.'],
-    ['تعمیر ماشین‌آلات بسته‌بندی', 'Packaging machinery repair', 'تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک', 'Repair for volumetric, weighing, sachet and flow-pack machines.']
-  ];
-  for (const service of services) {
-    await pool.query(
-      `INSERT INTO services (title_fa, title_en, description_fa, description_en)
-       SELECT $1, $2, $3, $4
-       WHERE NOT EXISTS (SELECT 1 FROM services WHERE title_fa = $1)`,
-      service
-    );
-  }
   console.log("DATABASE_SCHEMA_READY");
 }
 
@@ -361,11 +322,20 @@ async function createRequest(req, res) {
 
     // Service is optional in the database; the public form may contain
     // a service label that has not yet been seeded into the services table.
-    const serviceResult = await client.query(
-      "SELECT id FROM services WHERE title_fa = $1 OR title_en = $1 LIMIT 1",
-      [service]
+    const serviceColumnsResult = await client.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'"
     );
-    const serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
+    const availableServiceColumns = new Set(serviceColumnsResult.rows.map(row => row.column_name));
+    const serviceLabelColumn = ["title_fa", "title", "name", "service_name", "service_title", "label"]
+      .find(column => availableServiceColumns.has(column));
+    let serviceId = null;
+    if (serviceLabelColumn) {
+      const serviceResult = await client.query(
+        `SELECT id FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+        [service]
+      );
+      serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
+    }
 
     const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const requestResult = await client.query(
