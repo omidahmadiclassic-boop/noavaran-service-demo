@@ -935,7 +935,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // cPanel Passenger may strip the /api mount prefix, so match both forms.
-  const attachmentMatch = pathName.match(/(?:\\/api)?\\/v1\\/attachments\\/([0-9a-f-]{36})$/i);
+  const attachmentMatch = pathName.match(new RegExp("(?:/api)?/v1/attachments/([0-9a-f-]{36})$","i"));
   if (req.method === "GET" && attachmentMatch) {
     try {
       const customer = await authenticateCustomer(req);
