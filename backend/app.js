@@ -602,17 +602,22 @@ async function handleTelegramUpdate(update) {
   if (!message || !message.chat) return;
   const chatId = String(message.chat.id);
   const command = String(message.text || "").trim();
-  if (!OWNER_CHAT_ID || chatId !== String(OWNER_CHAT_ID)) {
-    await telegram("sendMessage", {
-      chat_id: chatId,
-      text: "این ربات خصوصی نوآوران سرویس است و شما هنوز دسترسی ندارید."
-    });
+  let role = chatId === String(OWNER_CHAT_ID || "") ? "owner" : null;
+  if (!role) {
+    const access = await pool.query(
+      "SELECT role FROM telegram_users WHERE chat_id=$1 AND is_active=TRUE LIMIT 1",
+      [chatId]
+    );
+    role = access.rows[0]?.role || null;
+  }
+  if (!role) {
+    await telegram("sendMessage", { chat_id: chatId, text: "این ربات خصوصی نوآوران سرویس است و شما هنوز دسترسی ندارید." });
     return;
   }
   if (command === "/start" || command === "/help") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام\n/schedule - ثبت زمان تقریبی مراجعه"
+      text: "ربات نوآوران سرویس متصل است.\\n/status - وضعیت اتصال\\n/id - شناسه تلگرام\\n/schedule - ثبت زمان مراجعه\\n/users - فهرست کاربران (مالک)\\n/adduser - افزودن کاربر (مالک)\\n/removeuser - حذف دسترسی (مالک)\\n/role - تغییر نقش (مالک)\\n/adminsetup - ساخت کد پنل مدیریت (مالک)"
     });
   } else if (command === "/status") {
     const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
@@ -620,14 +625,44 @@ async function handleTelegramUpdate(update) {
       chat_id: chatId,
       text: `اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: ${result.rows[0].total}`
     });
-  } else if (command === "/adminsetup") {
+  } else if (command === "/adminsetup" && role === "owner") {
     const setupToken = crypto.randomBytes(24).toString("base64url");
     const setupHash = crypto.createHash("sha256").update(setupToken).digest("hex");
     await pool.query("INSERT INTO admin_setup_tokens(token_hash,expires_at) VALUES($1,NOW()+INTERVAL '15 minutes')",[setupHash]);
     await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\\n${setupToken}\\n\\nاین کد را محرمانه نگه دارید.`});
+  } else if (command === "/users" && role === "owner") {
+    const result = await pool.query("SELECT chat_id,display_name,role,is_active FROM telegram_users ORDER BY created_at DESC LIMIT 100");
+    const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
+    await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\\n" + rows.join("\\n") : "هنوز کاربری اضافه نشده است." });
+  } else if (command.startsWith("/adduser ") && role === "owner") {
+    const m = command.match(/^\\/adduser\\s+(-?\\d+)\\s+(admin|technician|viewer)\\s*(.*)$/);
+    if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
+    else {
+      await pool.query(`INSERT INTO telegram_users(chat_id,display_name,role,is_active)
+        VALUES($1,$2,$3,TRUE) ON CONFLICT(chat_id) DO UPDATE
+        SET display_name=EXCLUDED.display_name,role=EXCLUDED.role,is_active=TRUE`,
+        [m[1],m[3].slice(0,150)||null,m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: `دسترسی ${m[1]} با نقش ${m[2]} فعال شد.` });
+    }
+  } else if (command.startsWith("/removeuser ") && role === "owner") {
+    const m = command.match(/^\\/removeuser\\s+(-?\\d+)$/);
+    if (!m || m[1] === chatId || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "شناسه کاربر معتبر نیست یا حذف مالک مجاز نیست." });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET is_active=FALSE WHERE chat_id=$1 RETURNING chat_id",[m[1]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `دسترسی ${m[1]} غیرفعال شد.` : "کاربر پیدا نشد." });
+    }
+  } else if (command.startsWith("/role ") && role === "owner") {
+    const m = command.match(/^\\/role\\s+(-?\\d+)\\s+(admin|technician|viewer)$/);
+    if (!m || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /role شناسه admin|technician|viewer" });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET role=$2 WHERE chat_id=$1 AND is_active=TRUE RETURNING chat_id",[m[1],m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `نقش ${m[1]} به ${m[2]} تغییر کرد.` : "کاربر فعال پیدا نشد." });
+    }
   } else if (command === "/id") {
     await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
-  } else if (command.startsWith("/schedule ")) {
+  } else if (command.startsWith("/schedule ") && ["owner","admin","technician"].includes(role)) {
     const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
     if (!parts) {
       await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی (تاریخ‌ها با منطقه زمانی +03:30):\n/schedule شناسه شروع‌مراجعه پایان‌مراجعه مدت زمان‌اتمام توضیح\nنمونه:\n/schedule 25 2026-12-01T10:00:00+03:30 2026-12-01T12:00:00+03:30 2-3ساعت 2026-12-01T18:00:00+03:30 نیاز به بررسی قطعه دارد" });
