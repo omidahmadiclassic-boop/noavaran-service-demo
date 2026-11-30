@@ -637,6 +637,7 @@ async function handleAdminRoutes(req,res,pathName) {
         sendJson(res,401,{ok:false,error:"شماره موبایل یا رمز مدیریت اشتباه است."});return true;
       }
       const session=await createAdminSession(q.rows[0].id);
+      await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,$2,$3,$4::jsonb)",[q.rows[0].id,"panel_login","user",JSON.stringify({phone})]);
       sendJson(res,200,{ok:true},{"set-cookie":adminCookie(session)});return true;
     }catch(e){console.error("Admin login:",e.message);sendJson(res,400,{ok:false,error:"ورود مدیریت انجام نشد."});return true;}
   }
