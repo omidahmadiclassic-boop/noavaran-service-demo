@@ -327,6 +327,7 @@ async function handleCustomerAuth(req, res, pathName) {
   if (!pathName.endsWith("/auth/register") &&
       !pathName.endsWith("/auth/login") &&
       !pathName.endsWith("/auth/logout") &&
+      !pathName.endsWith("/auth/change-password") &&
       !pathName.endsWith("/auth/me") &&
       !pathName.endsWith("/customer/requests")) return false;
 
@@ -408,6 +409,29 @@ async function handleCustomerAuth(req, res, pathName) {
       console.error("Customer login failed:", err.message);
       sendJson(res, 400, { ok: false, error: "ورود انجام نشد." });
       return true;
+    }
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/auth/change-password")) {
+    const customer = await authenticateCustomer(req);
+    if (!customer) { sendJson(res,401,{ok:false,error:"ابتدا وارد حساب شوید."}); return true; }
+    try {
+      const data=JSON.parse(await readBody(req)||"{}");
+      const current=String(data.currentPassword||""),next=String(data.newPassword||"");
+      if(next.length<10||next.length>128){sendJson(res,400,{ok:false,error:"رمز جدید باید حداقل ۱۰ کاراکتر باشد."});return true;}
+      const q=await pool.query("SELECT password_hash FROM customer_accounts WHERE id=$1",[customer.account_id]);
+      if(!q.rowCount||!(await verifyPassword(current,q.rows[0].password_hash))){
+        sendJson(res,401,{ok:false,error:"رمز فعلی صحیح نیست."});return true;
+      }
+      const passwordHash=await hashPassword(next);
+      await pool.query("UPDATE customer_accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2",[passwordHash,customer.account_id]);
+      await pool.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE account_id=$1 AND revoked_at IS NULL",[customer.account_id]);
+      const token=await createCustomerSession(customer.account_id);
+      sendJson(res,200,{ok:true,message:"رمز عبور تغییر کرد."},{"set-cookie":sessionCookie(token)});
+      return true;
+    } catch(err) {
+      console.error("Password change failed:",err.message);
+      sendJson(res,400,{ok:false,error:"تغییر رمز انجام نشد."});return true;
     }
   }
 
