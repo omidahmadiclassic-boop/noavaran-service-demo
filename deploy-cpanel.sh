@@ -27,19 +27,31 @@ NEW_COMMIT="$(git rev-parse HEAD)"
 DEPLOYED_FILE="/home/noavaran/.noavaran-deployed-commit"
 DEPLOYED_COMMIT="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
 
+# Always reconcile public entry files, even when the Git commit is already
+# marked deployed. This repairs missing/out-of-sync files in public_html.
+publish_file() {
+  local source="$1" destination="$2"
+  if [[ ! -f "$destination" ]] || ! cmp -s "$source" "$destination"; then
+    install -m 0644 "$source" "$destination"
+    echo "PUBLISHED $destination"
+  else
+    echo "UNCHANGED $destination"
+  fi
+}
+
+publish_file "$REPO_DIR/index.html" "$WEB_DIR/index.html"
+publish_file "$REPO_DIR/admin.html" "$WEB_DIR/admin.html"
+if [[ -f "$REPO_DIR/.nojekyll" ]]; then
+  publish_file "$REPO_DIR/.nojekyll" "$WEB_DIR/.nojekyll"
+fi
+
 if [[ "$DEPLOYED_COMMIT" == "$NEW_COMMIT" ]]; then
-  echo "No new GitHub commit; nothing to deploy."
+  echo "Backend already deployed; public files reconciled."
+  echo "===== $(date -Is) deploy check finished ====="
   exit 0
 fi
 
 echo "Deploying ${DEPLOYED_COMMIT:-<first-deployment>} -> $NEW_COMMIT"
-
-# Publish website entry files only; preserve cPanel .htaccess and PHP config.
-install -m 0644 "$REPO_DIR/index.html" "$WEB_DIR/index.html"
-install -m 0644 "$REPO_DIR/admin.html" "$WEB_DIR/admin.html"
-if [[ -f "$REPO_DIR/.nojekyll" ]]; then
-  install -m 0644 "$REPO_DIR/.nojekyll" "$WEB_DIR/.nojekyll"
-fi
 
 # Update Node app code while preserving environment, node_modules, DB, uploads, logs and schema.
 install -m 0644 "$REPO_DIR/backend/app.js" "$APP_DIR/app.js"
