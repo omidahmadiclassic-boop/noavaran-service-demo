@@ -81,7 +81,120 @@ async function readBody(req) {
  * attachment table that is new to this API.
  */
 async function initializeDatabase() {
+  // Idempotent, additive initialization: create missing tables only.
+  // Existing rows and existing tables are never dropped or overwritten.
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGSERIAL PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      phone VARCHAR(30) UNIQUE,
+      email VARCHAR(255) UNIQUE,
+      password_hash TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS roles (
+      id BIGSERIAL PRIMARY KEY,
+      name VARCHAR(50) NOT NULL UNIQUE,
+      description TEXT
+    );
+    CREATE TABLE IF NOT EXISTS user_roles (
+      user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role_id BIGINT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, role_id)
+    );
+    CREATE TABLE IF NOT EXISTS customers (
+      id BIGSERIAL PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      phone VARCHAR(30) NOT NULL,
+      city VARCHAR(100),
+      address TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS services (
+      id BIGSERIAL PRIMARY KEY,
+      title_fa VARCHAR(200) NOT NULL,
+      title_en VARCHAR(200),
+      description_fa TEXT,
+      description_en TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS service_prices (
+      id BIGSERIAL PRIMARY KEY,
+      service_id BIGINT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      item_title VARCHAR(200) NOT NULL,
+      min_price NUMERIC(14,2),
+      max_price NUMERIC(14,2),
+      currency VARCHAR(10) NOT NULL DEFAULT 'IRR',
+      note TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (min_price IS NULL OR min_price >= 0),
+      CHECK (max_price IS NULL OR max_price >= 0),
+      CHECK (min_price IS NULL OR max_price IS NULL OR min_price <= max_price)
+    );
+    CREATE TABLE IF NOT EXISTS service_requests (
+      id BIGSERIAL PRIMARY KEY,
+      tracking_code VARCHAR(40) NOT NULL UNIQUE,
+      customer_id BIGINT NOT NULL REFERENCES customers(id),
+      service_id BIGINT REFERENCES services(id),
+      description TEXT,
+      status VARCHAR(30) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'in_progress', 'completed', 'cancelled')),
+      assigned_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      preferred_time TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS request_status_history (
+      id BIGSERIAL PRIMARY KEY,
+      request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      old_status VARCHAR(30),
+      new_status VARCHAR(30) NOT NULL,
+      changed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS telegram_users (
+      id BIGSERIAL PRIMARY KEY,
+      chat_id BIGINT NOT NULL UNIQUE,
+      display_name VARCHAR(150),
+      role VARCHAR(30) NOT NULL DEFAULT 'viewer'
+        CHECK (role IN ('owner', 'admin', 'technician', 'viewer')),
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS ownership_transfers (
+      id BIGSERIAL PRIMARY KEY,
+      current_owner_chat_id BIGINT NOT NULL,
+      new_owner_chat_id BIGINT NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      confirmed_at TIMESTAMPTZ,
+      CHECK (current_owner_chat_id <> new_owner_chat_id)
+    );
+    CREATE TABLE IF NOT EXISTS telegram_notifications (
+      id BIGSERIAL PRIMARY KEY,
+      request_id BIGINT REFERENCES service_requests(id) ON DELETE SET NULL,
+      chat_id BIGINT NOT NULL,
+      message_type VARCHAR(50) NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'sent', 'failed')),
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      sent_at TIMESTAMPTZ
+    );
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id BIGSERIAL PRIMARY KEY,
+      actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      action VARCHAR(100) NOT NULL,
+      entity_type VARCHAR(80),
+      entity_id BIGINT,
+      details JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS request_attachments (
       id UUID PRIMARY KEY,
       request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
@@ -91,10 +204,43 @@ async function initializeDatabase() {
       storage_name VARCHAR(255) NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-    CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx
-      ON request_attachments(request_id);
+    CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_requests_customer ON service_requests(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_requests_created ON service_requests(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_history_request ON request_status_history(request_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_status ON telegram_notifications(status);
+    CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx ON request_attachments(request_id);
   `);
-  console.log("DATABASE_READY_LEGACY_SCHEMA");
+
+  await pool.query(`
+    INSERT INTO roles (name, description) VALUES
+      ('owner', 'مالک اصلی سیستم'),
+      ('admin', 'مدیر سیستم'),
+      ('technician', 'تکنسین'),
+      ('viewer', 'فقط مشاهده')
+    ON CONFLICT (name) DO NOTHING;
+  `);
+
+  const services = [
+    ['تعمیر یخچال خانگی و فروشگاهی', 'Home & commercial refrigerator repair', 'تعمیر و عیب‌یابی انواع یخچال و فریزر خانگی و تجاری', 'Diagnostics and repair for domestic and commercial refrigerators.'],
+    ['تعمیر سردخانه', 'Cold room repair', 'بررسی و تعمیر سیستم‌های سردخانه و تجهیزات برودتی', 'Service and repair for cold-storage systems.'],
+    ['تعمیر کولر گازی', 'Air conditioner repair', 'عیب‌یابی و سرویس سیستم‌های تهویه مطبوع', 'Diagnostics and maintenance for air-conditioning systems.'],
+    ['تعمیر کمپرسور اسکرو و پیستونی', 'Screw & piston compressor repair', 'تعمیر تخصصی کمپرسورهای صنعتی اسکرو و پیستونی', 'Specialist repair for industrial screw and piston compressors.'],
+    ['تعمیر درایر تبریدی', 'Refrigerated air dryer repair', 'بررسی و تعمیر درایرهای تبریدی و سیستم هوای فشرده', 'Repair for refrigerated air dryers and compressed-air systems.'],
+    ['تعمیر لوازم گازسوز', 'Gas appliance repair', 'تعمیر اجاق گاز، فر، بخاری و آبگرمکن', 'Repair for cookers, ovens, heaters and water heaters.'],
+    ['تعمیر لباسشویی', 'Washing machine repair', 'عیب‌یابی و تعمیر ماشین‌های لباسشویی', 'Diagnostics and repair for washing machines.'],
+    ['تعمیر فر برقی، هود و توستر', 'Electric oven, hood & toaster repair', 'تعمیر لوازم برقی آشپزخانه', 'Repair for electric kitchen appliances.'],
+    ['تعمیر ماشین‌آلات بسته‌بندی', 'Packaging machinery repair', 'تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک', 'Repair for volumetric, weighing, sachet and flow-pack machines.']
+  ];
+  for (const service of services) {
+    await pool.query(
+      `INSERT INTO services (title_fa, title_en, description_fa, description_en)
+       SELECT $1, $2, $3, $4
+       WHERE NOT EXISTS (SELECT 1 FROM services WHERE title_fa = $1)`,
+      service
+    );
+  }
+  console.log("DATABASE_SCHEMA_READY");
 }
 
 async function handleTelegramUpdate(update) {
