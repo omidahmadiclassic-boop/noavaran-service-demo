@@ -63,11 +63,16 @@ jobs:
             **/node_modules/**
             **/uploads/**
             **/logs/**
-            **/tmp/**
             **/.env
             **/app.js
             **/package.json
             **/README.md
+
+      - name: Request Passenger restart
+        if: steps.credentials.outputs.backend == 'true'
+        run: |
+          mkdir -p backend/tmp
+          date -u +%Y-%m-%dT%H:%M:%SZ > backend/tmp/restart.txt
 
       - name: Deploy API to noavaran_api
         if: steps.credentials.outputs.backend == 'true'
