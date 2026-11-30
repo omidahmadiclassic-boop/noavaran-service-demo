@@ -698,7 +698,7 @@ async function handleAdminRoutes(req,res,pathName) {
     }catch(e){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('Staff create:',e.message);sendJson(res,400,{ok:false,error:'ساخت کاربر انجام نشد.'});return true;}finally{if(client)client.release();}
   }
   const staffDeleteMatch=pathName.match(new RegExp('/admin/staff/([0-9]+)$'));
-  if(req.method==='DELETE'&&staffDeleteMatch){
+  if(req.method==="POST"&&staffDeleteMatch){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند کاربر را حذف کند.'});return true;}
     const id=Number(staffDeleteMatch[1]);
     const q=await pool.query("UPDATE users u SET is_active=FALSE,updated_at=NOW() WHERE u.id=$1 AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name IN ('receptionist','technician')) RETURNING id,full_name",[id]);
@@ -716,14 +716,14 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,200,{ok:true,reports:q.rows});return true;
   }
   const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
-  if(req.method==='PUT'&&approveScheduleMatch){
+  if(req.method==="POST"&&approveScheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
     const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
     if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;}
     await audit('schedule_approved','service_request',Number(approveScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});sendJson(res,200,{ok:true});return true;
   }
   const rejectScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/reject-schedule$'));
-  if(req.method==='PUT'&&rejectScheduleMatch){
+  if(req.method==="POST"&&rejectScheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه رد زمان را ندارید.'});return true;}
     const d=JSON.parse(await readBody(req)||'{}'),reason=String(d.reason||'').trim();
     if(reason.length>1000){sendJson(res,400,{ok:false,error:'توضیح بیش از حد طولانی است.'});return true;}
@@ -733,7 +733,7 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,200,{ok:true});return true;
   }
   const assignMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/assign$'));
-  if(req.method==='PUT'&&assignMatch){
+  if(req.method==="POST"&&assignMatch){
     if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
     const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
     const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
@@ -769,7 +769,7 @@ async function handleAdminRoutes(req,res,pathName) {
     fs.createReadStream(filePath).pipe(res);return true;
   }
   const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
-  if(req.method==="PUT"&&statusMatch){
+  if(req.method==="POST"&&statusMatch){
     const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
     if(admin.role==='receptionist'&&!['pending','cancelled'].includes(d.status)){sendJson(res,403,{ok:false,error:'برای تأیید زمان از گزینه تأیید زمان استفاده کنید؛ منشی فقط می‌تواند درخواست را لغو کند.'});return true;}
     if(admin.role==='technician'&&!['in_progress','completed'].includes(d.status)){sendJson(res,403,{ok:false,error:'سرویس‌کار فقط می‌تواند وضعیت کار ارجاع‌شده را تغییر دهد.'});return true;}
@@ -788,7 +788,7 @@ async function handleAdminRoutes(req,res,pathName) {
     finally{client.release();}
   }
   const scheduleMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/schedule$"));
-  if(req.method==="PUT"&&scheduleMatch){
+  if(req.method==="POST"&&scheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'سرویس‌کار اجازه تغییر زمان‌بندی را ندارد.'});return true;}
     const d=JSON.parse(await readBody(req)||"{}"),start=d.visitStart?new Date(d.visitStart):null,end=d.visitEnd?new Date(d.visitEnd):null,done=d.completion?new Date(d.completion):null;
     if((start&&!Number.isFinite(start.getTime()))||(end&&!Number.isFinite(end.getTime()))||(done&&!Number.isFinite(done.getTime()))||
@@ -803,7 +803,7 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   if(admin.role!=='owner'&&admin.role!=='admin'&&(pathName.includes('/admin/services')||pathName.includes('/admin/prices'))){sendJson(res,403,{ok:false,error:'به مدیریت خدمات و قیمت‌ها دسترسی ندارید.'});return true;}
   const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
-  if(req.method==="PUT"&&serviceUpdateMatch){
+  if(req.method==="POST"&&serviceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
     const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
     if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){sendJson(res,400,{ok:false,error:"اطلاعات خدمت معتبر نیست."});return true;}
@@ -818,7 +818,7 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
   }
   const serviceDeleteMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
-  if(req.method==="DELETE"&&serviceDeleteMatch){
+  if(req.method==="POST"&&serviceDeleteMatch){
     const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
     const cols=new Set(meta.rows.map(x=>x.column_name));
     if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"حذف امن این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال در جدول خدمات وجود ندارد."});return true;}
@@ -851,7 +851,7 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
   }
   const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
-  if(req.method==="PUT"&&priceUpdateMatch){
+  if(req.method==="POST"&&priceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
     const title=String(d.itemTitle||"").trim();
     const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
@@ -867,7 +867,7 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
   }
   const priceDeleteMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
-  if(req.method==="DELETE"&&priceDeleteMatch){
+  if(req.method==="POST"&&priceDeleteMatch){
     const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceDeleteMatch[1]]);
     if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceDeleteMatch[1]),{isActive:q.rows[0].is_active});
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
