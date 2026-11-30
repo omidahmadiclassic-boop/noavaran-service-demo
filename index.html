@@ -101,6 +101,21 @@ body.dark section:not(.hero):not(.request){
 .app-download-card p{font-size:13px;color:#607487;min-height:44px}
 .app-download-card button{font:inherit;border:1px solid #c9dbe7;border-radius:9px;padding:9px 13px;background:#edf3f7;color:#607487;cursor:not-allowed}
 body.dark .account-wrap,body.dark .account-panel,body.dark .app-download-card{background:#12283b;border-color:#2c4b62;color:#e3edf5}
+/* Customer auth contrast and mobile theme controls */
+.account-panel .btn.outline{background:#eef6fa;color:#12324a;border:1px solid #9bb5c7}
+.account-panel .btn.outline:hover{background:#dff3f5;color:#08243b;border-color:#12aeb9}
+body.dark .account-panel .btn.outline{background:#1b3a50;color:#f0f8fc;border-color:#52738a}
+body.dark .account-panel .btn.outline:hover{background:#24516a;color:#fff}
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;flex:none;position:relative;z-index:12;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+@media(max-width:520px){
+ .nav{height:auto;min-height:76px;flex-wrap:wrap;padding:9px 0;row-gap:8px}
+ .brand{gap:7px;min-width:0}
+ .mark{width:36px;height:36px;flex:none}
+ .nav-actions{margin-right:auto;gap:6px;flex:none}
+ .theme-toggle,.lang,.menu{min-width:38px;min-height:38px;padding:7px}
+ .portal-btn{padding:7px 9px;font-size:12px}
+ .links{top:100%}
+}
 body.dark .account-panel h3,body.dark .account-dashboard h3,body.dark .app-download-card h3{color:#eef7fc}
 body.dark .request-list th{background:#1b3449;color:#eaf4fb}
 body.dark .request-list td{border-color:#2c4b62}
