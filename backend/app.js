@@ -17,6 +17,7 @@ const uploadDir = path.join(__dirname, "uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
 
 let databaseInitialized = false;
+let databaseInitError = null;
 const pool = new Pool({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT || 5432),
@@ -980,9 +981,24 @@ const server = http.createServer(async (req, res) => {
       await pool.query("SELECT 1");
       database = "connected";
       const schema = await pool.query(
-        "SELECT to_regclass('public.services') IS NOT NULL AND to_regclass('public.service_requests') IS NOT NULL AND to_regclass('public.request_attachments') IS NOT NULL AND to_regclass('public.customer_accounts') IS NOT NULL AND to_regclass('public.admin_setup_tokens') IS NOT NULL AS ready"
+        `SELECT
+          to_regclass('public.services') IS NOT NULL AS services,
+          to_regclass('public.service_requests') IS NOT NULL AS service_requests,
+          to_regclass('public.request_attachments') IS NOT NULL AS request_attachments,
+          to_regclass('public.customer_accounts') IS NOT NULL AS customer_accounts,
+          to_regclass('public.admin_setup_tokens') IS NOT NULL AS admin_setup_tokens,
+          to_regclass('public.auth_sessions') IS NOT NULL AS auth_sessions,
+          to_regclass('public.admin_sessions') IS NOT NULL AS admin_sessions`
       );
-      schemaReady = Boolean(schema.rows[0] && schema.rows[0].ready);
+      const checks = schema.rows[0] || {};
+      schemaReady = Object.values(checks).every(Boolean);
+      return sendJson(res,200,{
+        ok:true,service:"Noavaran Service API",database,schemaReady,
+        schemaChecks:checks,
+        initialization:databaseInitialized?"complete":(databaseInitError?"failed":"running"),
+        initializationError:databaseInitError,
+        telegramConfigured:Boolean(BOT_TOKEN && OWNER_CHAT_ID)
+      });
     } catch {
       database = "disconnected";
     }
@@ -1110,6 +1126,7 @@ server.listen(PORT, "0.0.0.0", async () => {
     await initializeDatabase();
     await configureTelegramWebhook();
   } catch (err) {
+    databaseInitError = String(err.message || err).slice(0,500);
     console.error("Startup initialization failed:", err.message);
   }
 });
