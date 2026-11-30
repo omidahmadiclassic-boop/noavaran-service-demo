@@ -128,6 +128,21 @@ async function initializeDatabase() {
       revoked_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS admin_setup_tokens (
+      id BIGSERIAL PRIMARY KEY,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      revoked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS service_prices (
       id BIGSERIAL PRIMARY KEY,
       service_id BIGINT NOT NULL,
@@ -203,6 +218,7 @@ async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx ON request_attachments(request_id);
     CREATE INDEX IF NOT EXISTS idx_customer_accounts_phone ON customer_accounts(phone);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at);
   `);
 
   await pool.query(`
@@ -442,6 +458,145 @@ async function handleCustomerAuth(req, res, pathName) {
   return false;
 }
 
+
+function adminCookie(token, age = 43200) {
+  return `noavaran_admin_session=${token}; Path=/api/v1/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`;
+}
+function getAdminToken(req) {
+  const auth=String(req.headers.authorization||"");
+  if(auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  const c=String(req.headers.cookie||"").split(";").map(v=>v.trim()).find(v=>v.startsWith("noavaran_admin_session="));
+  return c?decodeURIComponent(c.slice("noavaran_admin_session=".length)):"";
+}
+async function createAdminSession(userId) {
+  const token=crypto.randomBytes(32).toString("base64url");
+  const hash=crypto.createHash("sha256").update(token).digest("hex");
+  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '12 hours')",[userId,hash]);
+  return token;
+}
+async function authenticateAdmin(req) {
+  const token=getAdminToken(req); if(!token||token.length>200)return null;
+  const hash=crypto.createHash("sha256").update(token).digest("hex");
+  const q=await pool.query(`SELECT u.id,u.full_name,u.phone FROM admin_sessions a
+    JOIN users u ON u.id=a.user_id JOIN user_roles ur ON ur.user_id=u.id
+    JOIN roles r ON r.id=ur.role_id
+    WHERE a.token_hash=$1 AND a.revoked_at IS NULL AND a.expires_at>NOW()
+    AND u.is_active=TRUE AND r.name IN ('owner','admin') LIMIT 1`,[hash]);
+  return q.rows[0]||null;
+}
+async function handleAdminRoutes(req,res,pathName) {
+  if(!pathName.includes("/admin/"))return false;
+  if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
+
+  if(req.method==="POST"&&pathName.endsWith("/admin/bootstrap")){
+    let client;
+    try{
+      const d=JSON.parse(await readBody(req)||"{}");
+      const token=String(d.setupToken||""),name=String(d.fullName||"").trim(),phone=normalizeMobile(d.phone),password=String(d.password||"");
+      if(token.length<20||name.length<2||!/^09\\d{9}$/.test(phone)||password.length<12||password.length>128){
+        sendJson(res,400,{ok:false,error:"کد راه‌اندازی، نام، موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;
+      }
+      client=await pool.connect();await client.query("BEGIN");
+      const owners=await client.query("SELECT COUNT(*)::int AS n FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('owner','admin')");
+      if(owners.rows[0].n){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"حساب مدیر قبلاً ساخته شده است."});return true;}
+      const hash=crypto.createHash("sha256").update(token).digest("hex");
+      const setup=await client.query("SELECT id FROM admin_setup_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW() FOR UPDATE",[hash]);
+      if(!setup.rowCount){await client.query("ROLLBACK");sendJson(res,401,{ok:false,error:"کد راه‌اندازی نامعتبر یا منقضی شده است."});return true;}
+      const pw=await hashPassword(password);
+      const u=await client.query("INSERT INTO users(full_name,phone,password_hash) VALUES($1,$2,$3) RETURNING id",[name,phone,pw]);
+      const role=await client.query("SELECT id FROM roles WHERE name='owner' LIMIT 1");
+      await client.query("INSERT INTO user_roles(user_id,role_id) VALUES($1,$2)",[u.rows[0].id,role.rows[0].id]);
+      await client.query("UPDATE admin_setup_tokens SET used_at=NOW() WHERE id=$1",[setup.rows[0].id]);
+      await client.query("COMMIT");
+      const session=await createAdminSession(u.rows[0].id);
+      sendJson(res,201,{ok:true,message:"حساب مدیریت ساخته شد."},{"set-cookie":adminCookie(session)});return true;
+    }catch(e){if(client){try{await client.query("ROLLBACK")}catch{}}console.error("Admin bootstrap:",e.message);sendJson(res,400,{ok:false,error:"راه‌اندازی مدیریت انجام نشد."});return true;}
+    finally{if(client)client.release();}
+  }
+
+  if(req.method==="POST"&&pathName.endsWith("/admin/login")){
+    try{
+      const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
+      const q=await pool.query(`SELECT u.id,u.password_hash FROM users u JOIN user_roles ur ON ur.user_id=u.id
+        JOIN roles r ON r.id=ur.role_id WHERE u.phone=$1 AND u.is_active=TRUE
+        AND r.name IN ('owner','admin') LIMIT 1`,[phone]);
+      if(!q.rowCount||!(await verifyPassword(String(d.password||""),q.rows[0].password_hash))){
+        sendJson(res,401,{ok:false,error:"شماره موبایل یا رمز مدیریت اشتباه است."});return true;
+      }
+      const session=await createAdminSession(q.rows[0].id);
+      sendJson(res,200,{ok:true},{"set-cookie":adminCookie(session)});return true;
+    }catch(e){console.error("Admin login:",e.message);sendJson(res,400,{ok:false,error:"ورود مدیریت انجام نشد."});return true;}
+  }
+
+  if(req.method==="POST"&&pathName.endsWith("/admin/logout")){
+    const token=getAdminToken(req);if(token){const hash=crypto.createHash("sha256").update(token).digest("hex");await pool.query("UPDATE admin_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL",[hash]);}
+    sendJson(res,200,{ok:true},{"set-cookie":adminCookie("",0)});return true;
+  }
+
+  const admin=await authenticateAdmin(req);
+  if(!admin){sendJson(res,401,{ok:false,error:"دسترسی مدیریت لازم است."});return true;}
+  if(req.method==="GET"&&pathName.endsWith("/admin/me")){
+    sendJson(res,200,{ok:true,admin:{fullName:admin.full_name,phone:admin.phone}});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/requests")){
+    const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
+      r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
+      c.full_name,c.phone,c.city,c.address,
+      COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title
+      FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
+      LEFT JOIN services s ON s.id=r.service_id ORDER BY r.created_at DESC LIMIT 300`);
+    sendJson(res,200,{ok:true,requests:q.rows});return true;
+  }
+  const statusMatch=pathName.match(new RegExp("/admin/requests/(\\\\d+)/status$"));
+  if(req.method==="PUT"&&statusMatch){
+    const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
+    if(!allowed.includes(d.status)){sendJson(res,400,{ok:false,error:"وضعیت معتبر نیست."});return true;}
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      const old=await client.query("SELECT status FROM service_requests WHERE id=$1 FOR UPDATE",[statusMatch[1]]);
+      if(!old.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"درخواست پیدا نشد."});return true;}
+      await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[statusMatch[1],d.status]);
+      await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
+        [statusMatch[1],old.rows[0].status,d.status,admin.id,String(d.note||"تغییر از پنل مدیریت").slice(0,1000)]);
+      await client.query("COMMIT");sendJson(res,200,{ok:true});return true;
+    }catch(e){await client.query("ROLLBACK");console.error("Status update:",e.message);sendJson(res,500,{ok:false,error:"تغییر وضعیت انجام نشد."});return true;}
+    finally{client.release();}
+  }
+  const scheduleMatch=pathName.match(new RegExp("/admin/requests/(\\\\d+)/schedule$"));
+  if(req.method==="PUT"&&scheduleMatch){
+    const d=JSON.parse(await readBody(req)||"{}"),start=d.visitStart?new Date(d.visitStart):null,end=d.visitEnd?new Date(d.visitEnd):null,done=d.completion?new Date(d.completion):null;
+    if((start&&!Number.isFinite(start.getTime()))||(end&&!Number.isFinite(end.getTime()))||(done&&!Number.isFinite(done.getTime()))||
+      (start&&end&&end<=start)||(done&&start&&done<start)||String(d.duration||"").length>80||String(d.note||"").length>1000){
+      sendJson(res,400,{ok:false,error:"زمان‌بندی معتبر نیست."});return true;
+    }
+    const q=await pool.query(`UPDATE service_requests SET estimated_visit_start=$2,estimated_visit_end=$3,
+      estimated_duration=$4,estimated_completion=$5,schedule_note=$6,updated_at=NOW()
+      WHERE id=$1 RETURNING tracking_code`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/services")){
+    const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
+    sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/prices")){
+    const q=await pool.query("SELECT * FROM service_prices ORDER BY updated_at DESC");
+    sendJson(res,200,{ok:true,prices:q.rows});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/prices")){
+    const d=JSON.parse(await readBody(req)||"{}"),title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice),max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!Number.isInteger(Number(d.serviceId))||!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query("INSERT INTO service_prices(service_id,item_title,min_price,max_price,currency,note) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
+      [Number(d.serviceId),title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]);
+    sendJson(res,201,{ok:true,price:q.rows[0]});return true;
+  }
+  sendJson(res,404,{ok:false,error:"مسیر مدیریت پیدا نشد."});return true;
+}
+
 async function handleTelegramUpdate(update) {
   const message = update && update.message;
   if (!message || !message.chat) return;
@@ -465,6 +620,11 @@ async function handleTelegramUpdate(update) {
       chat_id: chatId,
       text: `اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: ${result.rows[0].total}`
     });
+  } else if (command === "/adminsetup") {
+    const setupToken = crypto.randomBytes(24).toString("base64url");
+    const setupHash = crypto.createHash("sha256").update(setupToken).digest("hex");
+    await pool.query("INSERT INTO admin_setup_tokens(token_hash,expires_at) VALUES($1,NOW()+INTERVAL '15 minutes')",[setupHash]);
+    await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\\n${setupToken}\\n\\nاین کد را محرمانه نگه دارید.`});
   } else if (command === "/id") {
     await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
   } else if (command.startsWith("/schedule ")) {
@@ -687,6 +847,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (await handleAdminRoutes(req, res, pathName)) return;
     if (await handleCustomerAuth(req, res, pathName)) return;
   } catch (err) {
     console.error("Customer API failed:", err.message);
