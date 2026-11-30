@@ -1237,7 +1237,7 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  const publicServiceImageMatch=pathName.match(/\\/v1\\/service-images\\/([0-9]+)$/);
+  const publicServiceImageMatch=pathName.match(/\/v1\/service-images\/([0-9]+)$/);
   if(req.method==="GET"&&publicServiceImageMatch){
     const entry=readServiceImageMap()[publicServiceImageMatch[1]];
     if(!entry||!entry.file){res.writeHead(404,{"cache-control":"no-store"});return res.end("Not found");}
