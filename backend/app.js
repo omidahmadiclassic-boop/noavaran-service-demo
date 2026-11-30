@@ -315,11 +315,23 @@ async function hashPassword(password) {
 }
 
 async function verifyPassword(password, stored) {
-  const parts = String(stored || "").split("$");
-  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const value = String(stored || "");
+  let saltHex, hashHex;
+  const parts = value.split("$");
+  if (parts.length === 3 && parts[0] === "scrypt") {
+    saltHex = parts[1];
+    hashHex = parts[2];
+  } else if (/^scrypt[0-9a-f]{224}$/i.test(value)) {
+    // Backward compatibility with hashes created by the original formatter:
+    // "scrypt" + 16-byte salt + 64-byte derived key, without separators.
+    saltHex = value.slice(6, 38);
+    hashHex = value.slice(38);
+  } else {
+    return false;
+  }
   try {
-    const expected = Buffer.from(parts[2], "hex");
-    const actual = Buffer.from(await scrypt(password, Buffer.from(parts[1], "hex"), expected.length, {
+    const expected = Buffer.from(hashHex, "hex");
+    const actual = Buffer.from(await scrypt(password, Buffer.from(saltHex, "hex"), expected.length, {
       N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024
     }));
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
