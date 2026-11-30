@@ -282,7 +282,7 @@ const loginAttempts = new Map();
 const SESSION_DAYS = 30;
 
 function normalizeMobile(value) {
-  let digits = String(value || "").replace(/\\D/g, "");
+  let digits = String(value || "").replace(/\D/g, "");
   if (digits.startsWith("0098")) digits = "0" + digits.slice(4);
   else if (digits.startsWith("98")) digits = "0" + digits.slice(2);
   return digits;
@@ -390,7 +390,7 @@ async function handleCustomerAuth(req, res, pathName) {
       const fullName = String(data.fullName || data.name || "").trim();
       const phone = normalizeMobile(data.phone);
       const password = String(data.password || "");
-      if (fullName.length < 2 || fullName.length > 150 || !/^09\\d{9}$/.test(phone) ||
+      if (fullName.length < 2 || fullName.length > 150 || !/^09\d{9}$/.test(phone) ||
           password.length < 10 || password.length > 128) {
         sendJson(res, 400, { ok: false, error: "نام، شماره موبایل معتبر و رمز عبور حداقل ۱۰ کاراکتری وارد کنید." });
         return true;
@@ -558,7 +558,7 @@ async function handleAdminRoutes(req,res,pathName) {
     try{
       const d=JSON.parse(await readBody(req)||"{}");
       const token=String(d.setupToken||""),name=String(d.fullName||"").trim(),phone=normalizeMobile(d.phone),password=String(d.password||"");
-      if(token.length<20||name.length<2||!/^09\\d{9}$/.test(phone)||password.length<12||password.length>128){
+      if(token.length<20||name.length<2||!/^09\d{9}$/.test(phone)||password.length<12||password.length>128){
         sendJson(res,400,{ok:false,error:"کد راه‌اندازی، نام، موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;
       }
       client=await pool.connect();await client.query("BEGIN");
@@ -737,7 +737,7 @@ async function handleTelegramUpdate(update) {
     const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
     await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\n" + rows.join("\n") : "هنوز کاربری اضافه نشده است." });
   } else if (command.startsWith("/adduser ") && role === "owner") {
-    const parts = command.split(/\\s+/); const m = parts.length >= 3 && /^-?\\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
+    const parts = command.split(/\s+/); const m = parts.length >= 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
     if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
     else {
       await pool.query(`INSERT INTO telegram_users(chat_id,display_name,role,is_active)
@@ -747,7 +747,7 @@ async function handleTelegramUpdate(update) {
       await telegram("sendMessage", { chat_id: chatId, text: `دسترسی ${m[1]} با نقش ${m[2]} فعال شد.` });
     }
   } else if (command.startsWith("/removeuser ") && role === "owner") {
-    const parts = command.split(/\\s+/); const m = parts.length === 2 && /^-?\\d+$/.test(parts[1]) ? [command,parts[1]] : null;
+    const parts = command.split(/\s+/); const m = parts.length === 2 && /^-?\d+$/.test(parts[1]) ? [command,parts[1]] : null;
     if (!m || m[1] === chatId || m[1] === String(OWNER_CHAT_ID)) {
       await telegram("sendMessage", { chat_id: chatId, text: "شناسه کاربر معتبر نیست یا حذف مالک مجاز نیست." });
     } else {
@@ -755,7 +755,7 @@ async function handleTelegramUpdate(update) {
       await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `دسترسی ${m[1]} غیرفعال شد.` : "کاربر پیدا نشد." });
     }
   } else if (command.startsWith("/role ") && role === "owner") {
-    const parts = command.split(/\\s+/); const m = parts.length === 3 && /^-?\\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2]] : null;
+    const parts = command.split(/\s+/); const m = parts.length === 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2]] : null;
     if (!m || m[1] === String(OWNER_CHAT_ID)) {
       await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /role شناسه admin|technician|viewer" });
     } else {
