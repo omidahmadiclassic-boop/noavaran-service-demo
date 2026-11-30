@@ -1,59 +1,52 @@
-# Noavaran Service — cPanel deployment
+# Noavaran Service — FTP-free cPanel deployment
 
-The GitHub workflow `.github/workflows/deploy-host.yml` deploys the static website and Node API separately using dedicated FTPS accounts.
+The website and Node API are deployed from this public GitHub repository to the existing cPanel account without FTP.
 
-## 1. Create two restricted FTP accounts in cPanel
+## One-time server setup
 
-Use **cPanel → FTP Accounts**. Do not use the main cPanel account password.
+The repository is cloned at:
 
-Create:
+`/home/noavaran/noavaran-service-demo`
 
-- Website account: directory `/home/noavaran/public_html`
-- API account: directory `/home/noavaran/noavaran_api`
+The deployment script is:
 
-Each account must be restricted to its own directory. Do not grant either FTP account access to the whole home directory, `nodevenv`, logs, or other account files.
+`/home/noavaran/noavaran-service-demo/deploy-cpanel.sh`
 
-Use explicit FTPS on port 21. The FTP server can be the hosting shared IP `89.144.145.216` if the provider's FTP hostname is not yet resolving.
+Run it once manually from cPanel Terminal:
 
-## 2. Add GitHub Actions repository secrets
+```bash
+chmod 700 /home/noavaran/noavaran-service-demo/deploy-cpanel.sh
+/bin/bash /home/noavaran/noavaran-service-demo/deploy-cpanel.sh
+```
 
-Open the repository → **Settings → Secrets and variables → Actions → New repository secret**.
+The script fetches and fast-forward pulls `main`, publishes `index.html` and `.nojekyll` to `public_html`, and publishes only `backend/app.js` and `backend/package.json` to the Node application root. It does not overwrite `.htaccess`, cPanel environment variables, the existing database schema, uploads, logs, or the `node_modules` symlink. It installs npm dependencies only when the backend package manifest changes and writes Passenger's `tmp/restart.txt` marker after deployment.
 
-Add these six secrets (values come from the FTP accounts you just created):
+Deployment logs are written to:
 
-- `CPANEL_FRONTEND_FTP_SERVER`
-- `CPANEL_FRONTEND_FTP_USERNAME`
-- `CPANEL_FRONTEND_FTP_PASSWORD`
-- `CPANEL_BACKEND_FTP_SERVER`
-- `CPANEL_BACKEND_FTP_USERNAME`
-- `CPANEL_BACKEND_FTP_PASSWORD`
+`/home/noavaran/logs/noavaran-deploy.log`
 
-Never commit credentials into repository files or send them in chat.
+## Enable automatic updates
 
-## 3. First backend installation (one-time)
+In cPanel → **Cron Jobs**, add a job with this schedule:
 
-The workflow uploads `backend/app.js`, `backend/package.json` and `backend/schema.sql` into `/home/noavaran/noavaran_api`. It also uploads a Passenger restart marker.
+- Minute: `*/5`
+- Hour: `*`
+- Day: `*`
+- Month: `*`
+- Weekday: `*`
 
-In cPanel → **Setup Node.js App**, keep the existing application root `noavaran_api`, application URL `noavaranservice.ir/api`, startup file `app.js`, and the existing environment variables.
+Command:
 
-After the first API deployment, click **Run NPM Install** for that Node application so `pg` and `multer` are installed, then click **Restart**. Later deployments update code and request Passenger to restart automatically.
+```bash
+/bin/bash /home/noavaran/noavaran-service-demo/deploy-cpanel.sh
+```
 
-Keep these environment variables in cPanel, not GitHub:
-`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `PUBLIC_BASE_URL`.
+This checks GitHub every five minutes and deploys only when the remote `main` branch has a new commit. No FTP account or GitHub deployment password is required because the repository is public.
 
-## 4. Deploy
+## Safety and verification
 
-Once both sets of secrets exist, push to `main` or run **Actions → Deploy Noavaran Service to cPanel → Run workflow**.
-
-If a set of secrets is absent, that part of deployment is skipped. GitHub Actions logs report which part was skipped.
-
-## Important status
-
-A successful FTP upload is not the same as a verified live application. After deployment, verify:
-
-- `https://noavaranservice.ir/` serves the website.
-- `https://noavaranservice.ir/api/health` (or the mounted API health route) responds with JSON and reports database connectivity.
-- A test request is stored in PostgreSQL and the Telegram owner receives a notification.
-- An uploaded attachment can be retrieved by the authorized admin workflow.
-
-Do not collect real customer requests until API, database, Telegram and attachment access have been tested. Uploaded files are stored under the Node app's `uploads` directory and must be included in hosting backups.
+- Keep database credentials and Telegram secrets only in cPanel's Node.js environment variables.
+- The script deliberately does not run `schema.sql` or modify existing database tables.
+- It deliberately does not overwrite the cPanel `.htaccess` or `.user.ini`.
+- After enabling the cron job, check the deployment log and verify the live website and API health route.
+- A successful file deployment does not by itself prove end-to-end request, database, Telegram, or attachment functionality. Do not collect real customer requests until those tests pass.
