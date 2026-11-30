@@ -172,26 +172,26 @@ body.dark #account .account-panel{background:#12283b;color:#e3edf5}
 body.dark #account .account-panel h3,body.dark #account .account-dashboard h3{color:#eef7fc}
 body.dark #account .account-panel .field label{color:#d8e6f0}
 
-/* Strong readable contrast for customer request history */
-#account .account-dashboard{color:#172f43}
-#account .request-list{background:#fff;color:#172f43}
-#account .request-list tbody tr:nth-child(odd){background:#f4f8fb}
-#account .request-list tbody tr:nth-child(even){background:#fff}
-#account .request-list td{color:#172f43 !important;font-weight:500}
-#account .request-list th{color:#12324a !important;font-weight:700}
-#account .request-list td a{color:#006b78 !important;text-decoration:underline;font-weight:700}
-#account .request-list td[colspan]{color:#526a7e !important;padding:18px}
+/* Customer request history table: match Noavaran navy/turquoise theme in both modes */
+#account .account-dashboard{color:#17344d}
+#account .account-dashboard>div[style*="justify-content"]{margin-bottom:14px}
+#account .request-list{width:100%;border-collapse:separate;border-spacing:0;background:#fff;color:#17344d;border:1px solid #c9dce8;border-radius:13px;overflow:hidden}
+#account .request-list th{background:#e5f1f7 !important;color:#0d2b4d !important;font-weight:700;border-bottom:1px solid #bfd4e1}
+#account .request-list td{background:#fff;color:#29465d !important;font-weight:500;border-bottom:1px solid #e1ebf1}
+#account .request-list tbody tr:nth-child(even) td{background:#f2f7fa}
+#account .request-list tbody tr:last-child td{border-bottom:0}
+#account .request-list td a{color:#007f8b !important;text-decoration:underline;font-weight:700}
 #account #welcomeCustomer{color:#0d2b4d}
 #account #logoutButton{background:#0d2b4d !important;color:#fff !important;border-color:#0d2b4d !important}
 body.dark #account .account-dashboard{color:#e5eff7}
-body.dark #account .request-list{background:#102438;color:#e5eff7}
-body.dark #account .request-list tbody tr:nth-child(odd){background:#183247}
-body.dark #account .request-list tbody tr:nth-child(even){background:#12283b}
-body.dark #account .request-list td{color:#e5eff7 !important;border-color:#365066}
-body.dark #account .request-list th{background:#24465d;color:#f4f9fc !important}
-body.dark #account .request-list td a{color:#65dce2 !important}
-body.dark #account .request-list td[colspan]{color:#c1d0dc !important}
+body.dark #account .request-list{background:#102438;border-color:#36566d;color:#e5eff7}
+body.dark #account .request-list th{background:#1b4058 !important;color:#f2f8fc !important;border-color:#36566d}
+body.dark #account .request-list td{background:#122b40;color:#dceaf3 !important;border-color:#29485f}
+body.dark #account .request-list tbody tr:nth-child(even) td{background:#17364d}
+body.dark #account .request-list td a{color:#63d9df !important}
 body.dark #account #welcomeCustomer{color:#f0f7fc}
+body.dark #account #logoutButton{background:#12aeb9 !important;color:#062238 !important;border-color:#12aeb9 !important}
+@media(max-width:700px){#account .request-list{border-radius:9px}#account .request-list th,#account .request-list td{padding:9px 8px}}
 /* High-specificity fix for the inline customer sign-up/sign-in switch buttons */
 #account .account-panel p button#showRegisterForm,
 #account .account-panel p button#showLoginForm{
