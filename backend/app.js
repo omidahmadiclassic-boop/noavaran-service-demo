@@ -16,6 +16,10 @@ const ADMIN_SETUP_KEY = String(process.env.ADMIN_SETUP_KEY || "");
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "https://noavaranservice.ir").replace(/\/+$/, "");
 const uploadDir = path.join(__dirname, "uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
+const serviceImageMapFile = path.join(uploadDir, "service-images.json");
+function readServiceImageMap(){try{return JSON.parse(fs.readFileSync(serviceImageMapFile,"utf8"));}catch{return {};}}
+function writeServiceImageMap(data){const tmp=serviceImageMapFile+".tmp";fs.writeFileSync(tmp,JSON.stringify(data,null,2));fs.renameSync(tmp,serviceImageMapFile);}
+function receiveServiceImage(req,res){return new Promise((resolve,reject)=>{upload.single("image")(req,res,err=>err?reject(err):resolve());});}
 
 let databaseInitialized = false;
 let databaseInitError = null;
@@ -802,6 +806,24 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
   }
   if(admin.role!=='owner'&&admin.role!=='admin'&&(pathName.includes('/admin/services')||pathName.includes('/admin/prices'))){sendJson(res,403,{ok:false,error:'به مدیریت خدمات و قیمت‌ها دسترسی ندارید.'});return true;}
+  const serviceImageUploadMatch=pathName.match(new RegExp("/admin/services/([0-9]+)/image$"));
+  if(req.method==="POST"&&serviceImageUploadMatch){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تصویر خدمات را تغییر دهد."});return true;}
+    let file;
+    try{
+      await receiveServiceImage(req,res);file=req.file;
+      if(!file||!String(file.mimetype||"").startsWith("image/")){if(file)try{fs.unlinkSync(file.path)}catch{};sendJson(res,400,{ok:false,error:"یک فایل تصویر معتبر انتخاب کنید."});return true;}
+      const serviceId=serviceImageUploadMatch[1];
+      const exists=await pool.query("SELECT id FROM services WHERE id=$1",[serviceId]);
+      if(!exists.rowCount){fs.unlinkSync(file.path);sendJson(res,404,{ok:false,error:"خدمت پیدا نشد."});return true;}
+      const images=readServiceImageMap(),old=images[String(serviceId)];
+      images[String(serviceId)]={file:file.filename,mime:file.mimetype,originalName:String(file.originalname||"").slice(0,180),updatedAt:new Date().toISOString()};
+      writeServiceImageMap(images);
+      if(old&&old.file&&old.file!==file.filename)try{fs.unlinkSync(path.join(uploadDir,old.file))}catch{}
+      await audit("service_image_replaced","service",Number(serviceId),{file:file.filename});
+      sendJson(res,200,{ok:true,imageUrl:"/api/v1/service-images/"+serviceId+"?v="+encodeURIComponent(file.filename)});return true;
+    }catch(err){if(file)try{fs.unlinkSync(file.path)}catch{};console.error("Service image upload:",err.message);sendJson(res,400,{ok:false,error:err.message||"بارگذاری تصویر انجام نشد."});return true;}
+  }
   const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
   if(req.method==="POST"&&serviceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
@@ -1215,10 +1237,21 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  const publicServiceImageMatch=pathName.match(/\\/v1\\/service-images\\/([0-9]+)$/);
+  if(req.method==="GET"&&publicServiceImageMatch){
+    const entry=readServiceImageMap()[publicServiceImageMatch[1]];
+    if(!entry||!entry.file){res.writeHead(404,{"cache-control":"no-store"});return res.end("Not found");}
+    const filePath=path.join(uploadDir,entry.file);
+    if(!fs.existsSync(filePath)){res.writeHead(404);return res.end("Not found");}
+    res.writeHead(200,{"content-type":entry.mime||"image/webp","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"});
+    return fs.createReadStream(filePath).pipe(res);
+  }
+
   if (req.method==="GET" && pathName.endsWith("/v1/services")) {
     try {
       const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
-      return sendJson(res,200,{ok:true,services:result.rows.map(row=>row.service)});
+      const images=readServiceImageMap();
+      return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
     } catch(err) {
       console.error("Public services failed:",err.message);
       return sendJson(res,500,{ok:false,error:"دریافت خدمات انجام نشد."});
