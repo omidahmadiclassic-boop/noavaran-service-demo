@@ -5,6 +5,8 @@ const multer = require("multer");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { promisify } = require("node:util");
+const scrypt = promisify(crypto.scrypt);
 
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -42,7 +44,7 @@ const upload = multer({
   }
 });
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": PUBLIC_BASE_URL,
@@ -50,7 +52,8 @@ function sendJson(res, status, data) {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "strict-origin-when-cross-origin",
-    "cache-control": "no-store"
+    "cache-control": "no-store",
+    ...extraHeaders
   });
   res.end(JSON.stringify(data));
 }
@@ -211,6 +214,232 @@ async function initializeDatabase() {
     ON CONFLICT (name) DO NOTHING;
   `);
   console.log("DATABASE_SCHEMA_READY");
+}
+
+
+const loginAttempts = new Map();
+const SESSION_DAYS = 30;
+
+function normalizeMobile(value) {
+  let digits = String(value || "").replace(/\\D/g, "");
+  if (digits.startsWith("0098")) digits = "0" + digits.slice(4);
+  else if (digits.startsWith("98")) digits = "0" + digits.slice(2);
+  return digits;
+}
+
+function requestOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === new URL(PUBLIC_BASE_URL).host; }
+  catch { return false; }
+}
+
+function sessionCookie(token, maxAge = SESSION_DAYS * 86400) {
+  return `noavaran_session=${token}; Path=/api/v1; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+function getSessionToken(req) {
+  const auth = String(req.headers.authorization || "");
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  const cookies = String(req.headers.cookie || "").split(";");
+  const item = cookies.map(x => x.trim()).find(x => x.startsWith("noavaran_session="));
+  return item ? decodeURIComponent(item.slice("noavaran_session=".length)) : "";
+}
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const derived = await scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return `scrypt${salt.toString("hex")}${Buffer.from(derived).toString("hex")}`;
+}
+
+async function verifyPassword(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  try {
+    const expected = Buffer.from(parts[2], "hex");
+    const actual = Buffer.from(await scrypt(password, Buffer.from(parts[1], "hex"), expected.length, {
+      N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024
+    }));
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } catch { return false; }
+}
+
+function rateLimitKey(req, suffix) {
+  return `${req.socket.remoteAddress || "unknown"}:${suffix}`;
+}
+
+function checkRateLimit(req, suffix, limit, windowMs) {
+  const key = rateLimitKey(req, suffix);
+  const now = Date.now();
+  const recent = (loginAttempts.get(key) || []).filter(t => now - t < windowMs);
+  if (recent.length >= limit) return false;
+  recent.push(now);
+  loginAttempts.set(key, recent);
+  return true;
+}
+
+async function createCustomerSession(accountId) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  await pool.query(
+    "INSERT INTO auth_sessions(account_id, token_hash, expires_at) VALUES($1,$2,NOW()+INTERVAL '30 days')",
+    [accountId, tokenHash]
+  );
+  return token;
+}
+
+async function authenticateCustomer(req) {
+  const token = getSessionToken(req);
+  if (!token || token.length > 200) return null;
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const result = await pool.query(
+    `SELECT a.id AS account_id, a.customer_id, a.phone, c.full_name
+     FROM auth_sessions s
+     JOIN customer_accounts a ON a.id=s.account_id
+     LEFT JOIN customers c ON c.id=a.customer_id
+     WHERE s.token_hash=$1 AND s.revoked_at IS NULL
+       AND s.expires_at > NOW() AND a.is_active=TRUE
+     LIMIT 1`,
+    [tokenHash]
+  );
+  return result.rows[0] || null;
+}
+
+async function handleCustomerAuth(req, res, pathName) {
+  if (!pathName.endsWith("/auth/register") &&
+      !pathName.endsWith("/auth/login") &&
+      !pathName.endsWith("/auth/logout") &&
+      !pathName.endsWith("/auth/me") &&
+      !pathName.endsWith("/customer/requests")) return false;
+
+  if (!requestOriginAllowed(req)) {
+    sendJson(res, 403, { ok: false, error: "Origin not allowed." });
+    return true;
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/auth/register")) {
+    if (!checkRateLimit(req, "register", 4, 60 * 60 * 1000)) {
+      sendJson(res, 429, { ok: false, error: "تعداد تلاش‌ها زیاد است. کمی بعد دوباره امتحان کنید." });
+      return true;
+    }
+    let client;
+    try {
+      const data = JSON.parse(await readBody(req) || "{}");
+      const fullName = String(data.fullName || data.name || "").trim();
+      const phone = normalizeMobile(data.phone);
+      const password = String(data.password || "");
+      if (fullName.length < 2 || fullName.length > 150 || !/^09\\d{9}$/.test(phone) ||
+          password.length < 10 || password.length > 128) {
+        sendJson(res, 400, { ok: false, error: "نام، شماره موبایل معتبر و رمز عبور حداقل ۱۰ کاراکتری وارد کنید." });
+        return true;
+      }
+      const passwordHash = await hashPassword(password);
+      client = await pool.connect();
+      await client.query("BEGIN");
+      const existingAccount = await client.query(
+        "SELECT id FROM customer_accounts WHERE phone=$1 LIMIT 1", [phone]
+      );
+      if (existingAccount.rowCount) {
+        await client.query("ROLLBACK");
+        sendJson(res, 409, { ok: false, error: "برای این شماره موبایل قبلاً حساب ساخته شده است." });
+        return true;
+      }
+      let customer = await client.query(
+        "SELECT id FROM customers WHERE phone=$1 ORDER BY id DESC LIMIT 1", [phone]
+      );
+      if (!customer.rowCount) {
+        customer = await client.query(
+          "INSERT INTO customers(full_name, phone) VALUES($1,$2) RETURNING id",
+          [fullName, phone]
+        );
+      } else {
+        await client.query("UPDATE customers SET full_name=$1 WHERE id=$2", [fullName, customer.rows[0].id]);
+      }
+      const account = await client.query(
+        "INSERT INTO customer_accounts(customer_id, phone, password_hash) VALUES($1,$2,$3) RETURNING id, customer_id, phone",
+        [customer.rows[0].id, phone, passwordHash]
+      );
+      await client.query("COMMIT");
+      const token = await createCustomerSession(account.rows[0].id);
+      sendJson(res, 201, { ok: true, customer: { fullName, phone }, message: "حساب کاربری ساخته شد." },
+        { "set-cookie": sessionCookie(token) });
+      return true;
+    } catch (err) {
+      if (client) { try { await client.query("ROLLBACK"); } catch {} }
+      console.error("Customer registration failed:", err.message);
+      sendJson(res, 400, { ok: false, error: "ثبت‌نام انجام نشد. اطلاعات را بررسی کنید." });
+      return true;
+    } finally { if (client) client.release(); }
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/auth/login")) {
+    if (!checkRateLimit(req, "login", 8, 15 * 60 * 1000)) {
+      sendJson(res, 429, { ok: false, error: "تلاش‌های ورود بیش از حد مجاز است. ۱۵ دقیقه بعد دوباره امتحان کنید." });
+      return true;
+    }
+    try {
+      const data = JSON.parse(await readBody(req) || "{}");
+      const phone = normalizeMobile(data.phone);
+      const password = String(data.password || "");
+      const result = await pool.query(
+        "SELECT id, customer_id, phone, password_hash FROM customer_accounts WHERE phone=$1 AND is_active=TRUE LIMIT 1",
+        [phone]
+      );
+      if (!result.rowCount || !(await verifyPassword(password, result.rows[0].password_hash))) {
+        sendJson(res, 401, { ok: false, error: "شماره موبایل یا رمز عبور اشتباه است." });
+        return true;
+      }
+      const token = await createCustomerSession(result.rows[0].id);
+      sendJson(res, 200, { ok: true, message: "ورود موفق بود." },
+        { "set-cookie": sessionCookie(token) });
+      return true;
+    } catch (err) {
+      console.error("Customer login failed:", err.message);
+      sendJson(res, 400, { ok: false, error: "ورود انجام نشد." });
+      return true;
+    }
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/auth/logout")) {
+    const token = getSessionToken(req);
+    if (token) {
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      await pool.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL", [tokenHash]);
+    }
+    sendJson(res, 200, { ok: true }, { "set-cookie": sessionCookie("", 0) });
+    return true;
+  }
+
+  if (req.method === "GET" && pathName.endsWith("/auth/me")) {
+    const customer = await authenticateCustomer(req);
+    if (!customer) sendJson(res, 401, { ok: false, error: "برای ادامه وارد حساب کاربری شوید." });
+    else sendJson(res, 200, { ok: true, customer: { fullName: customer.full_name, phone: customer.phone } });
+    return true;
+  }
+
+  if (req.method === "GET" && pathName.endsWith("/customer/requests")) {
+    const customer = await authenticateCustomer(req);
+    if (!customer) {
+      sendJson(res, 401, { ok: false, error: "برای مشاهده درخواست‌ها وارد حساب کاربری شوید." });
+      return true;
+    }
+    const result = await pool.query(
+      `SELECT r.id, r.tracking_code, r.status, r.description, r.created_at,
+              r.estimated_visit_start, r.estimated_visit_end, r.estimated_duration,
+              r.estimated_completion, r.schedule_note,
+              COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
+                       to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title
+       FROM service_requests r
+       LEFT JOIN services s ON s.id=r.service_id
+       LEFT JOIN customers c ON c.id=r.customer_id
+       WHERE r.customer_id=$1 OR c.phone=$2
+       ORDER BY r.created_at DESC LIMIT 100`,
+      [customer.customer_id, customer.phone]
+    );
+    sendJson(res, 200, { ok: true, requests: result.rows });
+    return true;
+  }
+  return false;
 }
 
 async function handleTelegramUpdate(update) {
@@ -455,6 +684,13 @@ const server = http.createServer(async (req, res) => {
       schemaReady,
       telegramConfigured: Boolean(BOT_TOKEN && OWNER_CHAT_ID)
     });
+  }
+
+  try {
+    if (await handleCustomerAuth(req, res, pathName)) return;
+  } catch (err) {
+    console.error("Customer API failed:", err.message);
+    return sendJson(res, 500, { ok: false, error: "خطای داخلی سرور." });
   }
 
   // cPanel Passenger may strip the /api mount prefix, so match both forms.
