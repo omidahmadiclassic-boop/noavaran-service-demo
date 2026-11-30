@@ -741,8 +741,12 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   const adminAttachmentMatch=pathName.match(new RegExp("(?:/api)?/v1/admin/attachments/([0-9a-f-]{36})$","i"));
   if(req.method==="GET"&&adminAttachmentMatch){
-    const q=await pool.query("SELECT original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
+    const q=await pool.query("SELECT request_id,original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});return true;}
+    if(admin.role==="technician"){
+      const own=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[q.rows[0].request_id,admin.id]);
+      if(!own.rowCount){sendJson(res,403,{ok:false,error:"به پیوست این درخواست دسترسی ندارید."});return true;}
+    }
     const file=q.rows[0],filePath=path.join(uploadDir,file.storage_name);
     if(!fs.existsSync(filePath)){sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});return true;}
     res.writeHead(200,{"content-type":file.mime_type,"content-length":file.size_bytes,
