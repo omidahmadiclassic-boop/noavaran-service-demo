@@ -360,17 +360,10 @@ async function handleCustomerAuth(req, res, pathName) {
         sendJson(res, 409, { ok: false, error: "برای این شماره موبایل قبلاً حساب ساخته شده است." });
         return true;
       }
-      let customer = await client.query(
-        "SELECT id FROM customers WHERE phone=$1 ORDER BY id DESC LIMIT 1", [phone]
+      const customer = await client.query(
+        "INSERT INTO customers(full_name, phone, city, address) VALUES($1,$2,'','') RETURNING id",
+        [fullName, phone]
       );
-      if (!customer.rowCount) {
-        customer = await client.query(
-          "INSERT INTO customers(full_name, phone, city, address) VALUES($1,$2,'','') RETURNING id",
-          [fullName, phone]
-        );
-      } else {
-        await client.query("UPDATE customers SET full_name=$1 WHERE id=$2", [fullName, customer.rows[0].id]);
-      }
       const account = await client.query(
         "INSERT INTO customer_accounts(customer_id, phone, password_hash) VALUES($1,$2,$3) RETURNING id, customer_id, phone",
         [customer.rows[0].id, phone, passwordHash]
@@ -759,13 +752,24 @@ async function createRequest(req, res) {
     await client.query("BEGIN");
 
     // Keep the existing normalized customer/request schema intact.
-    const customerResult = await client.query(
-      `INSERT INTO customers(full_name, phone, city, address)
-       VALUES($1, $2, $3, '')
-       RETURNING id`,
-      [name, phone, city || null]
-    );
-    const customerId = customerResult.rows[0].id;
+    const signedInCustomer = await authenticateCustomer(req);
+    let customerId;
+    if (signedInCustomer) {
+      const updatedCustomer = await client.query(
+        "UPDATE customers SET full_name=$1, city=$2 WHERE id=$3 RETURNING id",
+        [name, city || "", signedInCustomer.customer_id]
+      );
+      if (!updatedCustomer.rowCount) throw new Error("حساب مشتری پیدا نشد.");
+      customerId = updatedCustomer.rows[0].id;
+    } else {
+      const customerResult = await client.query(
+        `INSERT INTO customers(full_name, phone, city, address)
+         VALUES($1, $2, $3, '')
+         RETURNING id`,
+        [name, phone, city || ""]
+      );
+      customerId = customerResult.rows[0].id;
+    }
 
     // Service is optional in the database; the public form may contain
     // a service label that has not yet been seeded into the services table.
@@ -944,9 +948,8 @@ const server = http.createServer(async (req, res) => {
         `SELECT a.original_name,a.mime_type,a.size_bytes,a.storage_name
          FROM request_attachments a
          JOIN service_requests r ON r.id=a.request_id
-         LEFT JOIN customers c ON c.id=r.customer_id
-         WHERE a.id=$1 AND (r.customer_id=$2 OR c.phone=$3) LIMIT 1`,
-        [attachmentMatch[1],customer.customer_id,customer.phone]
+         WHERE a.id=$1 AND r.customer_id=$2 LIMIT 1`,
+        [attachmentMatch[1],customer.customer_id]
       );
       if (!result.rowCount) return sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});
       const file=result.rows[0],filePath=path.join(uploadDir,file.storage_name);
