@@ -21,17 +21,18 @@ exec >>"$LOG_FILE" 2>&1
 echo "===== $(date -Is) deploy check started ====="
 
 cd "$REPO_DIR"
-OLD_COMMIT="$(git rev-parse HEAD)"
 git fetch --prune origin
 git pull --ff-only origin main
 NEW_COMMIT="$(git rev-parse HEAD)"
+DEPLOYED_FILE="/home/noavaran/.noavaran-deployed-commit"
+DEPLOYED_COMMIT="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
 
-if [[ "$OLD_COMMIT" == "$NEW_COMMIT" ]]; then
+if [[ "$DEPLOYED_COMMIT" == "$NEW_COMMIT" ]]; then
   echo "No new GitHub commit; nothing to deploy."
   exit 0
 fi
 
-echo "Deploying $OLD_COMMIT -> $NEW_COMMIT"
+echo "Deploying ${DEPLOYED_COMMIT:-<first-deployment>} -> $NEW_COMMIT"
 
 # Publish website entry files only; preserve cPanel .htaccess and PHP config.
 install -m 0644 "$REPO_DIR/index.html" "$WEB_DIR/index.html"
@@ -62,6 +63,7 @@ fi
 # Passenger watches this marker and restarts the Node application.
 mkdir -p "$APP_DIR/tmp"
 date -Is > "$APP_DIR/tmp/restart.txt"
+printf '%s\\n' "$NEW_COMMIT" > "$DEPLOYED_FILE"
 
 echo "DEPLOY_SUCCESS commit=$NEW_COMMIT"
 echo "===== $(date -Is) deploy check finished ====="
