@@ -14,7 +14,7 @@ function sendJson(res, status, data) {
 
 async function telegram(method, payload = {}) {
   if (!BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured");
-  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+  const response = await fetch(\`https://api.telegram.org/bot\${BOT_TOKEN}/\${method}\`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
@@ -52,15 +52,15 @@ async function handleTelegramUpdate(update) {
   if (command === "/start" || command === "/help") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "ربات نوآوران سرویس متصل شد.\n\nدستورها:\n/status - بررسی وضعیت اتصال\n/id - نمایش شناسه تلگرام\n/help - راهنما"
+      text: "ربات نوآوران سرویس متصل شد.\\n\\nدستورها:\\n/status - بررسی وضعیت اتصال\\n/id - نمایش شناسه تلگرام\\n/help - راهنما"
     });
   } else if (command === "/status") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "اتصال ربات به سرور برقرار است.\nمدیریت کاربران و دریافت درخواست‌های سایت در مرحله بعد به پایگاه داده متصل می‌شود."
+      text: "اتصال ربات به سرور برقرار است.\\nمدیریت کاربران و دریافت درخواست‌های سایت در مرحله بعد به پایگاه داده متصل می‌شود."
     });
   } else if (command === "/id") {
-    await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
+    await telegram("sendMessage", { chat_id: chatId, text: \`شناسه تلگرام شما: \${chatId}\` });
   } else {
     await telegram("sendMessage", {
       chat_id: chatId,
@@ -71,7 +71,7 @@ async function handleTelegramUpdate(update) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
-  const path = url.pathname.replace(/\\/+$/, "") || "/";
+  const path = url.pathname.replace(/\/+$/, "") || "/";
 
   // cPanel/Passenger probes the application mount itself (e.g. /api).
   if (req.method === "GET" && (path === "/" || path === "/api" || path.endsWith("/api"))) {
@@ -113,7 +113,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Noavaran Service API listening on port ${PORT}`);
+  console.log(\`Noavaran Service API listening on port \${PORT}\`);
   configureTelegramWebhook().catch(err => {
     console.error("Telegram webhook setup failed:", err.message);
   });
@@ -124,8 +124,8 @@ async function configureTelegramWebhook() {
     console.log("Telegram webhook setup skipped: required environment variables are missing.");
     return;
   }
-  const baseUrl = PUBLIC_BASE_URL.replace(/\\/+$/, "");
-  const webhookUrl = `${baseUrl}/api/telegram/webhook`;
+  const baseUrl = PUBLIC_BASE_URL.replace(/\/+$/, "");
+  const webhookUrl = \`\${baseUrl}/api/telegram/webhook\`;
   await telegram("setWebhook", {
     url: webhookUrl,
     secret_token: WEBHOOK_SECRET,
