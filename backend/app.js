@@ -635,7 +635,7 @@ async function handleTelegramUpdate(update) {
     const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
     await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\\n" + rows.join("\\n") : "هنوز کاربری اضافه نشده است." });
   } else if (command.startsWith("/adduser ") && role === "owner") {
-    const m = command.match(/^\\/adduser\\s+(-?\\d+)\\s+(admin|technician|viewer)\\s*(.*)$/);
+    const parts = command.split(/\\s+/); const m = parts.length >= 3 && /^-?\\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
     if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
     else {
       await pool.query(`INSERT INTO telegram_users(chat_id,display_name,role,is_active)
@@ -645,7 +645,7 @@ async function handleTelegramUpdate(update) {
       await telegram("sendMessage", { chat_id: chatId, text: `دسترسی ${m[1]} با نقش ${m[2]} فعال شد.` });
     }
   } else if (command.startsWith("/removeuser ") && role === "owner") {
-    const m = command.match(/^\\/removeuser\\s+(-?\\d+)$/);
+    const parts = command.split(/\\s+/); const m = parts.length === 2 && /^-?\\d+$/.test(parts[1]) ? [command,parts[1]] : null;
     if (!m || m[1] === chatId || m[1] === String(OWNER_CHAT_ID)) {
       await telegram("sendMessage", { chat_id: chatId, text: "شناسه کاربر معتبر نیست یا حذف مالک مجاز نیست." });
     } else {
@@ -653,7 +653,7 @@ async function handleTelegramUpdate(update) {
       await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `دسترسی ${m[1]} غیرفعال شد.` : "کاربر پیدا نشد." });
     }
   } else if (command.startsWith("/role ") && role === "owner") {
-    const m = command.match(/^\\/role\\s+(-?\\d+)\\s+(admin|technician|viewer)$/);
+    const parts = command.split(/\\s+/); const m = parts.length === 3 && /^-?\\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2]] : null;
     if (!m || m[1] === String(OWNER_CHAT_ID)) {
       await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /role شناسه admin|technician|viewer" });
     } else {
