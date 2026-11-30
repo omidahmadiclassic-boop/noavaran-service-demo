@@ -58,8 +58,8 @@ download_service_image() {
     echo "SERVICE_IMAGE_DOWNLOADED $target"
   else
     rm -f "$temp"
-    echo "ERROR: Could not download service image: $name"
-    return 1
+    echo "WARNING: Could not download service image: $name (you can replace it from the owner panel)"
+    return 0
   fi
 }
 download_service_image 'refrigerator.webp' 'https://usappliancesvc.com/assets/hero-technician-refrigerator-960-G186afXp.webp'
