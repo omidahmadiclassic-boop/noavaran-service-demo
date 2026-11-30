@@ -349,7 +349,7 @@ async function handleCustomerAuth(req, res, pathName) {
       );
       if (!customer.rowCount) {
         customer = await client.query(
-          "INSERT INTO customers(full_name, phone) VALUES($1,$2) RETURNING id",
+          "INSERT INTO customers(full_name, phone, city, address) VALUES($1,$2,'','') RETURNING id",
           [fullName, phone]
         );
       } else {
@@ -542,8 +542,8 @@ async function createRequest(req, res) {
 
     // Keep the existing normalized customer/request schema intact.
     const customerResult = await client.query(
-      `INSERT INTO customers(full_name, phone, city)
-       VALUES($1, $2, $3)
+      `INSERT INTO customers(full_name, phone, city, address)
+       VALUES($1, $2, $3, '')
        RETURNING id`,
       [name, phone, city || null]
     );
