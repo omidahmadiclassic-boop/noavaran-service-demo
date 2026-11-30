@@ -25,7 +25,7 @@ const API="/api/v1/admin",el=id=>document.getElementById(id);let requests=[],ser
 function msg(t,ok=false){el("msg").textContent=t;el("msg").className="message"+(ok?" ok":"");el("msg").classList.remove("hidden");}
 async function api(path,opts={}){const r=await fetch(API+path,{credentials:"same-origin",...opts,headers:{"content-type":"application/json",...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok||d.ok===false)throw Error(d.error||"خطای ارتباط با سرور");return d;}
 function statusText(s){return ({pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"})[s]||s;}
-function date(v){return v?new Date(v).toLocaleString("fa-IR"):"—";}
+function date(v){return v?new Date(v).toLocaleString("fa-IR-u-ca-persian",{calendar:"persian",numberingSystem:"arab",dateStyle:"medium",timeStyle:"short"}):"—";}
 function node(tag,text){const n=document.createElement(tag);n.textContent=text??"";return n;}
 function show(which){["setup","login","dashboard"].forEach(x=>el(x).classList.toggle("hidden",x!==which));}
 document.querySelectorAll("[data-toggle-password]").forEach(b=>b.addEventListener("click",()=>{const input=el(b.dataset.togglePassword);const reveal=input.type==="password";input.type=reveal?"text":"password";b.textContent=reveal?"مخفی‌کردن":"نمایش";b.setAttribute("aria-label",reveal?"مخفی‌کردن رمز عبور":"نمایش رمز عبور");b.setAttribute("aria-pressed",String(reveal));}));
