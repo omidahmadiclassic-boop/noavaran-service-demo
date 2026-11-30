@@ -63,7 +63,7 @@ fi
 # Passenger watches this marker and restarts the Node application.
 mkdir -p "$APP_DIR/tmp"
 date -Is > "$APP_DIR/tmp/restart.txt"
-printf '%s\\n' "$NEW_COMMIT" > "$DEPLOYED_FILE"
+printf '%s\n' "$NEW_COMMIT" > "$DEPLOYED_FILE"
 
 echo "DEPLOY_SUCCESS commit=$NEW_COMMIT"
 echo "===== $(date -Is) deploy check finished ====="
