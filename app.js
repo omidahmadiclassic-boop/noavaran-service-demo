@@ -117,7 +117,7 @@ async function configureTelegramWebhook() {
     console.log("Telegram webhook setup skipped: configure TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and PUBLIC_BASE_URL.");
     return;
   }
-  const webhookUrl = `${baseUrl.replace(/\\/+$/, "")}/api/telegram/webhook`;
+  const webhookUrl = `${baseUrl.replace(/\/+$/, "")}/api/telegram/webhook`;
   await telegram("setWebhook", {
     url: webhookUrl,
     secret_token: WEBHOOK_SECRET,
