@@ -547,7 +547,7 @@ async function handleAdminRoutes(req,res,pathName) {
       LEFT JOIN services s ON s.id=r.service_id ORDER BY r.created_at DESC LIMIT 300`);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
   }
-  const statusMatch=pathName.match(new RegExp("/admin/requests/(\\\\d+)/status$"));
+  const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
   if(req.method==="PUT"&&statusMatch){
     const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
     if(!allowed.includes(d.status)){sendJson(res,400,{ok:false,error:"وضعیت معتبر نیست."});return true;}
@@ -563,7 +563,7 @@ async function handleAdminRoutes(req,res,pathName) {
     }catch(e){await client.query("ROLLBACK");console.error("Status update:",e.message);sendJson(res,500,{ok:false,error:"تغییر وضعیت انجام نشد."});return true;}
     finally{client.release();}
   }
-  const scheduleMatch=pathName.match(new RegExp("/admin/requests/(\\\\d+)/schedule$"));
+  const scheduleMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/schedule$"));
   if(req.method==="PUT"&&scheduleMatch){
     const d=JSON.parse(await readBody(req)||"{}"),start=d.visitStart?new Date(d.visitStart):null,end=d.visitEnd?new Date(d.visitEnd):null,done=d.completion?new Date(d.completion):null;
     if((start&&!Number.isFinite(start.getTime()))||(end&&!Number.isFinite(end.getTime()))||(done&&!Number.isFinite(done.getTime()))||
