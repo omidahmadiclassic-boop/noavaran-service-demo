@@ -1,0 +1,86 @@
+name: Deploy Noavaran Service to cPanel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - '.nojekyll'
+      - 'backend/**'
+      - '.github/workflows/deploy-host.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check deployment credentials
+        id: credentials
+        env:
+          FTP_SERVER: ${{ secrets.CPANEL_FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.CPANEL_FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.CPANEL_FTP_PASSWORD }}
+        run: |
+          if [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Deployment skipped: add CPANEL_FTP_SERVER, CPANEL_FTP_USERNAME and CPANEL_FTP_PASSWORD repository secrets."
+          fi
+
+      - name: Deploy website files to public_html
+        if: steps.credentials.outputs.ready == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.CPANEL_FTP_SERVER }}
+          username: ${{ secrets.CPANEL_FTP_USERNAME }}
+          password: ${{ secrets.CPANEL_FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./
+          server-dir: /public_html/
+          exclude: |
+            **/.git*
+            **/.github/**
+            **/backend/**
+            **/mobile_app/**
+            **/node_modules/**
+            **/uploads/**
+            **/logs/**
+            **/tmp/**
+            **/.env
+            **/app.js
+            **/package.json
+            **/README.md
+
+      - name: Deploy API files to noavaran_api
+        if: steps.credentials.outputs.ready == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.CPANEL_FTP_SERVER }}
+          username: ${{ secrets.CPANEL_FTP_USERNAME }}
+          password: ${{ secrets.CPANEL_FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./backend/
+          server-dir: /noavaran_api/
+          exclude: |
+            **/node_modules/**
+            **/uploads/**
+            **/logs/**
+            **/tmp/**
+            **/.env
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          echo "Frontend target: /public_html"
+          echo "Backend target: /noavaran_api"
+          echo "After the first backend upload, run NPM Install in cPanel Node.js App and restart the app."
+          echo "Keep database credentials, Telegram token and webhook secret in cPanel environment variables only."
