@@ -90,7 +90,6 @@ jobs:
             **/node_modules/**
             **/uploads/**
             **/logs/**
-            **/tmp/**
             **/.env
 
       - name: Deployment summary
