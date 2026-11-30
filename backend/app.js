@@ -231,6 +231,47 @@ async function initializeDatabase() {
       ('viewer', 'فقط مشاهده')
     ON CONFLICT (name) DO NOTHING;
   `);
+  // Seed the initial catalog only when the existing services table is empty
+  // or missing an individual item. Detect legacy column names rather than
+  // imposing a new schema on the hosting database.
+  try {
+    const meta = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols = new Set(meta.rows.map(row => row.column_name));
+    const faCol = ["title_fa","title","name","service_name","service_title","label"].find(name => cols.has(name));
+    const enCol = ["title_en","name_en","service_name_en"].find(name => cols.has(name));
+    const descFaCol = ["description_fa","description","details"].find(name => cols.has(name));
+    const descEnCol = ["description_en","details_en"].find(name => cols.has(name));
+    if (faCol) {
+      const defaults = [
+        ["تعمیر یخچال خانگی و فروشگاهی","Home & commercial refrigerator repair","تعمیر و عیب‌یابی انواع یخچال و فریزر خانگی و تجاری","Diagnostics and repair for domestic and commercial refrigerators."],
+        ["تعمیر سردخانه","Cold room repair","بررسی و تعمیر سیستم‌های سردخانه و تجهیزات برودتی","Service and repair for cold-storage systems."],
+        ["تعمیر کولر گازی","Air conditioner repair","عیب‌یابی و سرویس سیستم‌های تهویه مطبوع","Diagnostics and maintenance for air-conditioning systems."],
+        ["تعمیر کمپرسور اسکرو و پیستونی","Screw & piston compressor repair","تعمیر تخصصی کمپرسورهای صنعتی اسکرو و پیستونی","Specialist repair for industrial screw and piston compressors."],
+        ["تعمیر درایر تبریدی","Refrigerated air dryer repair","بررسی و تعمیر درایرهای تبریدی و سیستم هوای فشرده","Repair for refrigerated air dryers and compressed-air systems."],
+        ["تعمیر لوازم گازسوز","Gas appliance repair","تعمیر اجاق گاز، فر، بخاری و آبگرمکن","Repair for cookers, ovens, heaters and water heaters."],
+        ["تعمیر لباسشویی","Washing machine repair","عیب‌یابی و تعمیر ماشین‌های لباسشویی","Diagnostics and repair for washing machines."],
+        ["تعمیر فر برقی، هود و توستر","Electric oven, hood & toaster repair","تعمیر لوازم برقی آشپزخانه","Repair for electric kitchen appliances."],
+        ["تعمیر ماشین‌آلات بسته‌بندی","Packaging machinery repair","تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک","Repair for volumetric, weighing, sachet and flow-pack machines."],
+        ["نصب و تعویض سینک و روشویی","Sink & washbasin installation","نصب، بازکردن و جایگزینی سینک ظرفشویی و روشویی","Installation, removal and replacement of kitchen sinks and washbasins."],
+        ["نصب و تعویض شیرآلات و تجهیزات تأسیساتی","Plumbing fixture installation","نصب و جایگزینی شیرآلات و تجهیزات مرتبط با خدمات تأسیساتی","Installation and replacement of plumbing fixtures and related fittings."]
+      ];
+      for (const item of defaults) {
+        const exists = await pool.query("SELECT id FROM services WHERE \"" + faCol + "\"=$1 LIMIT 1",[item[0]]);
+        if (exists.rowCount) continue;
+        const names = ['"' + faCol + '"'], values = [item[0]];
+        if (enCol) { names.push('"' + enCol + '"'); values.push(item[1]); }
+        if (descFaCol) { names.push('"' + descFaCol + '"'); values.push(item[2]); }
+        if (descEnCol) { names.push('"' + descEnCol + '"'); values.push(item[3]); }
+        if (cols.has("is_active")) { names.push('"is_active"'); values.push(true); }
+        const params = values.map((_,i) => "$" + (i+1)).join(",");
+        try { await pool.query("INSERT INTO services(" + names.join(",") + ") VALUES(" + params + ")",values); }
+        catch (seedError) { console.error("Service seed skipped:",seedError.message); }
+      }
+    }
+  } catch (seedError) {
+    console.error("Service catalog initialization skipped:",seedError.message);
+  }
+
   databaseInitialized = true;
   console.log("DATABASE_SCHEMA_READY");
 }
