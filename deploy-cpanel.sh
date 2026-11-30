@@ -45,6 +45,33 @@ if [[ -f "$REPO_DIR/.nojekyll" ]]; then
   publish_file "$REPO_DIR/.nojekyll" "$WEB_DIR/.nojekyll"
 fi
 
+# Keep service-card photos on our own domain instead of depending on third-party hotlinks.
+SERVICE_IMAGE_DIR="$WEB_DIR/assets/services"
+mkdir -p "$SERVICE_IMAGE_DIR"
+download_service_image() {
+  local name="$1" url="$2" target="$SERVICE_IMAGE_DIR/$1"
+  if [[ -s "$target" ]]; then echo "SERVICE_IMAGE_OK $target"; return 0; fi
+  local temp="$target.tmp"
+  if curl --fail --location --silent --show-error --retry 2 --max-time 60 "$url" -o "$temp" && [[ -s "$temp" ]]; then
+    mv "$temp" "$target"
+    chmod 0644 "$target"
+    echo "SERVICE_IMAGE_DOWNLOADED $target"
+  else
+    rm -f "$temp"
+    echo "ERROR: Could not download service image: $name"
+    return 1
+  fi
+}
+download_service_image 'refrigerator.webp' 'https://usappliancesvc.com/assets/hero-technician-refrigerator-960-G186afXp.webp'
+download_service_image 'cold-room.jpeg' 'https://www.darwinchambers.com/wp-content/uploads/front.4.fdts_.wnd_-scaled.jpeg'
+download_service_image 'air-conditioner.jpeg' 'https://s.alicdn.com/%40sc04/kf/A0b79ad55f3dc4f71a7fe67b3ac48d807M.jpeg_640x640.jpeg'
+download_service_image 'compressor.jpg' 'https://azure-na-images.contentstack.com/v3/assets/blta76611689adb5848/bltfe5b3992630d101f/67ef8986a83ed3c09478a759/regulated-speed-large-air-compressor-250-kw.jpg?auto=webp&format=pjpeg&quality=80&width=1300'
+download_service_image 'air-dryer.jpg' 'https://cdn.merheinflare.com/public-site/products/jianye-refrigerated-air-dryer/0.jpg'
+download_service_image 'gas-appliance.jpg' 'https://cdn.mafrservices.com/pim-content/EGY/media/product/637764/1723984204/637764_main.jpg'
+download_service_image 'washing-machine.png' 'https://egiteknik.com/assets/images/teknisi-asia-2.png'
+download_service_image 'electric-oven.jpg' 'https://maxelektro.pl/storage/image/core_files/2025/9/25/abce773613bc086153be61d2bc31b520/jpg/maxelektro/preview/piekarnik-amica-eb7541db-fine.jpg'
+download_service_image 'packaging-machine.png' 'https://static.wixstatic.com/media/0315a4_740cce788d0b416eab1e4d5d623d5efd~mv2.png/v1/fill/w_676%2Ch_451%2Cal_c%2Cq_85%2Cusm_0.66_1.00_0.01%2Cenc_avif%2Cquality_auto/0315a4_740cce788d0b416eab1e4d5d623d5efd~mv2.png'
+
 if [[ "$DEPLOYED_COMMIT" == "$NEW_COMMIT" ]]; then
   echo "Backend already deployed; public files reconciled."
   echo "===== $(date -Is) deploy check finished ====="
