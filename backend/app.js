@@ -511,6 +511,7 @@ async function handleAdminRoutes(req,res,pathName) {
   }
 
   if(req.method==="POST"&&pathName.endsWith("/admin/login")){
+    if(!checkRateLimit(req,"admin-login",6,15*60*1000)){sendJson(res,429,{ok:false,error:"تلاش‌های ورود مدیریت بیش از حد مجاز است."});return true;}
     try{
       const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
       const q=await pool.query(`SELECT u.id,u.password_hash FROM users u JOIN user_roles ur ON ur.user_id=u.id
@@ -721,6 +722,8 @@ function receiveAttachments(req, res) {
 }
 
 async function createRequest(req, res) {
+  if (!requestOriginAllowed(req)) return sendJson(res,403,{ok:false,error:"Origin not allowed."});
+  if (!checkRateLimit(req,"public-request",10,60*60*1000)) return sendJson(res,429,{ok:false,error:"تعداد درخواست‌ها زیاد است. یک ساعت بعد دوباره تلاش کنید."});
   let files = [];
   let client;
   try {
