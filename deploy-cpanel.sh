@@ -62,15 +62,15 @@ download_service_image() {
     return 0
   fi
 }
-download_service_image 'refrigerator.webp' 'https://usappliancesvc.com/assets/hero-technician-refrigerator-960-G186afXp.webp'
+download_service_image 'refrigerator.webp' 'https://upload.wikimedia.org/wikipedia/commons/8/89/Refrigerator.jpg'
 download_service_image 'cold-room.jpeg' 'https://www.darwinchambers.com/wp-content/uploads/front.4.fdts_.wnd_-scaled.jpeg'
 download_service_image 'air-conditioner.jpeg' 'https://s.alicdn.com/%40sc04/kf/A0b79ad55f3dc4f71a7fe67b3ac48d807M.jpeg_640x640.jpeg'
 download_service_image 'compressor.jpg' 'https://azure-na-images.contentstack.com/v3/assets/blta76611689adb5848/bltfe5b3992630d101f/67ef8986a83ed3c09478a759/regulated-speed-large-air-compressor-250-kw.jpg?auto=webp&format=pjpeg&quality=80&width=1300'
 download_service_image 'air-dryer.jpg' 'https://cdn.merheinflare.com/public-site/products/jianye-refrigerated-air-dryer/0.jpg'
-download_service_image 'gas-appliance.jpg' 'https://cdn.mafrservices.com/pim-content/EGY/media/product/637764/1723984204/637764_main.jpg'
+download_service_image 'gas-appliance.jpg' 'https://upload.wikimedia.org/wikipedia/commons/3/3a/Gas_stove_with_oven%2C_2009.jpg'
 download_service_image 'washing-machine.png' 'https://egiteknik.com/assets/images/teknisi-asia-2.png'
 download_service_image 'electric-oven.jpg' 'https://maxelektro.pl/storage/image/core_files/2025/9/25/abce773613bc086153be61d2bc31b520/jpg/maxelektro/preview/piekarnik-amica-eb7541db-fine.jpg'
-download_service_image 'packaging-machine.png' 'https://static.wixstatic.com/media/0315a4_740cce788d0b416eab1e4d5d623d5efd~mv2.png/v1/fill/w_676%2Ch_451%2Cal_c%2Cq_85%2Cusm_0.66_1.00_0.01%2Cenc_avif%2Cquality_auto/0315a4_740cce788d0b416eab1e4d5d623d5efd~mv2.png'
+download_service_image 'packaging-machine.png' 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Milk_bag_packaging_machine.jpg'
 
 if [[ "$DEPLOYED_COMMIT" == "$NEW_COMMIT" ]]; then
   echo "Backend already deployed; public files reconciled."
