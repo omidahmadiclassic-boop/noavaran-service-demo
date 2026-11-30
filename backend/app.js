@@ -1103,6 +1103,21 @@ const server = http.createServer(async (req, res) => {
 async function configureTelegramWebhook() {
   if (!BOT_TOKEN || !WEBHOOK_SECRET || !PUBLIC_BASE_URL || !databaseInitialized) return;
   try {
+    await telegram("setMyCommands", {
+      commands: [
+        { command: "start", description: "شروع و نمایش راهنما" },
+        { command: "help", description: "راهنمای ربات" },
+        { command: "status", description: "وضعیت اتصال و تعداد درخواست‌ها" },
+        { command: "id", description: "نمایش شناسه تلگرام من" },
+        { command: "schedule", description: "راهنمای زمان‌بندی مراجعه" },
+        { command: "users", description: "فهرست کاربران (ویژه مالک)" },
+        { command: "adduser", description: "افزودن کاربر (ویژه مالک)" },
+        { command: "removeuser", description: "حذف دسترسی کاربر (ویژه مالک)" },
+        { command: "role", description: "تغییر نقش کاربر (ویژه مالک)" },
+        { command: "adminsetup", description: "کد ورود پنل مدیریت (ویژه مالک)" }
+      ]
+    });
+    await telegram("setChatMenuButton", { menu_button: { type: "commands" } });
     await telegram("setWebhook", {
       url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
       secret_token: WEBHOOK_SECRET,
