@@ -188,7 +188,7 @@ let services=[
 ["⌂","نصب و تعویض سینک و روشویی","نصب، بازکردن و جایگزینی سینک ظرفشویی و روشویی","Sink & washbasin installation","Installation, removal and replacement of kitchen sinks and washbasins.",""],
 ["⌁","نصب و تعویض تجهیزات و اتصالات ساختمانی","نصب و جایگزینی شیرآلات و تجهیزات مرتبط با خدمات تأسیساتی","Fixture installation & replacement","Installation and replacement of plumbing fixtures and related fittings.",""]
 ];
-const defaultServiceImages=services.map(item=>item[5]||"");
+const defaultServiceImages=["/assets/services/refrigerator.webp","/assets/services/cold-room.jpeg","/assets/services/air-conditioner.jpeg","/assets/services/compressor.jpg","/assets/services/air-dryer.jpg","/assets/services/gas-appliance.jpg","/assets/services/washing-machine.png","/assets/services/electric-oven.jpg","/assets/services/packaging-machine.png","",""];
 let lang="fa";const cards=document.getElementById("serviceCards"),select=document.getElementById("serviceSelect");
 const partCategories=[["all","همه قطعات","All parts"],["fridge","یخچال","Refrigerators"],["ac","کولر گازی","Air conditioners"],["washer","لباسشویی","Washing machines"],["coldroom","سردخانه","Cold rooms"],["other","سایر قطعات","Other parts"]];
 let parts=[];let activePartCategory="all";
