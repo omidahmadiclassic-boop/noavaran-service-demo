@@ -208,6 +208,11 @@ async function initializeDatabase() {
       storage_name VARCHAR(255) NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_start TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_end TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_duration TEXT;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_completion TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_note TEXT;
     CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests(status);
     CREATE INDEX IF NOT EXISTS idx_requests_customer ON service_requests(customer_id);
     CREATE INDEX IF NOT EXISTS idx_requests_created ON service_requests(created_at DESC);
@@ -272,6 +277,33 @@ async function handleTelegramUpdate(update) {
     });
   } else if (command === "/id") {
     await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
+  } else if (command.startsWith("/schedule ")) {
+    const parts = command.match(/^\/schedule\\s+(\\d+)\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+([\\s\\S]+)$/);
+    if (!parts) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی:\\n/schedule شناسه YYYY-MM-DDTHH:mm YYYY-MM-DDTHH:mm مدت note\\nنمونه:\\n/schedule 25 2026-12-01T10:00 2026-12-01T12:00 2-3 ساعت هماهنگی مراجعه" });
+      return;
+    }
+    const [, requestId, visitStart, visitEnd, duration, note] = parts;
+    const startDate = new Date(visitStart);
+    const endDate = new Date(visitEnd);
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) || endDate <= startDate || duration.length > 80 || note.length > 1000) {
+      await telegram("sendMessage", { chat_id: chatId, text: "تاریخ‌ها یا اطلاعات زمان‌بندی معتبر نیستند." });
+      return;
+    }
+    const updated = await pool.query(
+      `UPDATE service_requests
+       SET estimated_visit_start=$2, estimated_visit_end=$3,
+           estimated_duration=$4, schedule_note=$5, updated_at=NOW()
+       WHERE id=$1
+       RETURNING tracking_code`,
+      [requestId, startDate, endDate, duration, note]
+    );
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: updated.rowCount
+        ? `زمان مراجعه برای درخواست ${updated.rows[0].tracking_code} ثبت شد.\\nمراجعه: ${visitStart} تا ${visitEnd}\\nمدت تخمینی: ${duration}\\nتوضیح: ${note}`
+        : "درخواستی با این شناسه پیدا نشد."
+    });
   } else {
     await telegram("sendMessage", { chat_id: chatId, text: "دستور شناخته نشد. /help" });
   }
