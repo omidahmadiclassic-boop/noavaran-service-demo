@@ -817,6 +817,15 @@ async function handleAdminRoutes(req,res,pathName) {
     const q=await pool.query("UPDATE services SET "+sets+" WHERE id=$"+vals.length+" RETURNING id",vals);
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
   }
+  const serviceDeleteMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
+  if(req.method==="DELETE"&&serviceDeleteMatch){
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"حذف امن این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال در جدول خدمات وجود ندارد."});return true;}
+    const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceDeleteMatch[1]]);
+    if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+  }
   if(req.method==="POST"&&pathName.endsWith("/admin/services")){
     const d=JSON.parse(await readBody(req)||"{}");
     const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
@@ -852,10 +861,16 @@ async function handleAdminRoutes(req,res,pathName) {
       sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
     }
     const q=await pool.query(
-      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,updated_at=NOW() WHERE id=$1 RETURNING id",
-      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]
+      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,is_active=COALESCE($7,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
+      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
     );
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
+  }
+  const priceDeleteMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="DELETE"&&priceDeleteMatch){
+    const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceDeleteMatch[1]]);
+    if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/prices")){
     const q=await pool.query("SELECT * FROM service_prices ORDER BY updated_at DESC");
