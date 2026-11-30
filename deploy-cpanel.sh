@@ -36,6 +36,7 @@ echo "Deploying ${DEPLOYED_COMMIT:-<first-deployment>} -> $NEW_COMMIT"
 
 # Publish website entry files only; preserve cPanel .htaccess and PHP config.
 install -m 0644 "$REPO_DIR/index.html" "$WEB_DIR/index.html"
+install -m 0644 "$REPO_DIR/admin.html" "$WEB_DIR/admin.html"
 if [[ -f "$REPO_DIR/.nojekyll" ]]; then
   install -m 0644 "$REPO_DIR/.nojekyll" "$WEB_DIR/.nojekyll"
 fi
