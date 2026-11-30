@@ -171,6 +171,29 @@ body.dark #account .section-head p{color:#b4c5d3}
 body.dark #account .account-panel{background:#12283b;color:#e3edf5}
 body.dark #account .account-panel h3,body.dark #account .account-dashboard h3{color:#eef7fc}
 body.dark #account .account-panel .field label{color:#d8e6f0}
+/* High-specificity fix for the inline customer sign-up/sign-in switch buttons */
+#account .account-panel p button#showRegisterForm,
+#account .account-panel p button#showLoginForm{
+  background:#0d7180 !important;
+  color:#ffffff !important;
+  border:1px solid #0d7180 !important;
+  opacity:1 !important;
+  text-shadow:none !important;
+  font-weight:700;
+  box-shadow:0 2px 7px rgba(7,27,53,.16);
+}
+#account .account-panel p button#showRegisterForm:hover,
+#account .account-panel p button#showLoginForm:hover{
+  background:#095967 !important;
+  color:#ffffff !important;
+  border-color:#095967 !important;
+}
+body.dark #account .account-panel p button#showRegisterForm,
+body.dark #account .account-panel p button#showLoginForm{
+  background:#12aeb9 !important;
+  color:#062238 !important;
+  border-color:#12aeb9 !important;
+}
 
 
 .contact-action{display:inline-flex;align-self:center;margin-top:8px;padding:8px 14px;border-radius:9px;background:#e4f8f8;color:#087f8b;font-size:13px;font-weight:700}.contact-card p{min-height:24px}.contact-card{cursor:pointer;transition:transform .2s,box-shadow .2s}.contact-card:hover{transform:translateY(-3px);box-shadow:0 12px 28px #0a315020}body.dark .contact-action{background:#173e4b;color:#8ee4e5}</style></head>
