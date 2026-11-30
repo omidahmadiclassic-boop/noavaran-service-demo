@@ -12,6 +12,7 @@ const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const OWNER_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
+const ADMIN_SETUP_KEY = String(process.env.ADMIN_SETUP_KEY || "");
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "https://noavaranservice.ir").replace(/\/+$/, "");
 const uploadDir = path.join(__dirname, "uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -553,6 +554,11 @@ async function handleAdminRoutes(req,res,pathName) {
   if(!pathName.includes("/admin/"))return false;
   if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
 
+  if(req.method==="GET"&&pathName.endsWith("/admin/setup-status")){
+    const q=await pool.query("SELECT COUNT(*)::int AS n FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('owner','admin')");
+    sendJson(res,200,{ok:true,setupRequired:q.rows[0].n===0,secureSetupAvailable:ADMIN_SETUP_KEY.length>=32});return true;
+  }
+
   if(req.method==="POST"&&pathName.endsWith("/admin/bootstrap")){
     let client;
     try{
@@ -564,14 +570,20 @@ async function handleAdminRoutes(req,res,pathName) {
       client=await pool.connect();await client.query("BEGIN");
       const owners=await client.query("SELECT COUNT(*)::int AS n FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('owner','admin')");
       if(owners.rows[0].n){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"حساب مدیر قبلاً ساخته شده است."});return true;}
-      const hash=crypto.createHash("sha256").update(token).digest("hex");
-      const setup=await client.query("SELECT id FROM admin_setup_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW() FOR UPDATE",[hash]);
-      if(!setup.rowCount){await client.query("ROLLBACK");sendJson(res,401,{ok:false,error:"کد راه‌اندازی نامعتبر یا منقضی شده است."});return true;}
+      const envKeyValid=ADMIN_SETUP_KEY.length>=32 && token.length===ADMIN_SETUP_KEY.length &&
+        crypto.timingSafeEqual(Buffer.from(token),Buffer.from(ADMIN_SETUP_KEY));
+      let setupId=null;
+      if(!envKeyValid){
+        const hash=crypto.createHash("sha256").update(token).digest("hex");
+        const setup=await client.query("SELECT id FROM admin_setup_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW() FOR UPDATE",[hash]);
+        if(!setup.rowCount){await client.query("ROLLBACK");sendJson(res,401,{ok:false,error:"کد راه‌اندازی نامعتبر یا منقضی شده است."});return true;}
+        setupId=setup.rows[0].id;
+      }
       const pw=await hashPassword(password);
       const u=await client.query("INSERT INTO users(full_name,phone,password_hash) VALUES($1,$2,$3) RETURNING id",[name,phone,pw]);
       const role=await client.query("SELECT id FROM roles WHERE name='owner' LIMIT 1");
       await client.query("INSERT INTO user_roles(user_id,role_id) VALUES($1,$2)",[u.rows[0].id,role.rows[0].id]);
-      await client.query("UPDATE admin_setup_tokens SET used_at=NOW() WHERE id=$1",[setup.rows[0].id]);
+      if(setupId) await client.query("UPDATE admin_setup_tokens SET used_at=NOW() WHERE id=$1",[setupId]);
       await client.query("COMMIT");
       const session=await createAdminSession(u.rows[0].id);
       sendJson(res,201,{ok:true,message:"حساب مدیریت ساخته شد."},{"set-cookie":adminCookie(session)});return true;
@@ -608,10 +620,30 @@ async function handleAdminRoutes(req,res,pathName) {
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
       c.full_name,c.phone,c.city,c.address,
-      COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title
+      COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
+      COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'url','/api/v1/admin/attachments/'||a.id))
+        FROM request_attachments a WHERE a.request_id=r.id),'[]'::json) AS attachments
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
-      LEFT JOIN services s ON s.id=r.service_id ORDER BY r.created_at DESC LIMIT 300`);
+      LEFT JOIN services s ON s.id=r.service_id ORDER BY r.created_at DESC LIMIT 500`);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
+  }
+  const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
+  if(req.method==="GET"&&historyMatch){
+    const q=await pool.query(`SELECT h.old_status,h.new_status,h.note,h.created_at,u.full_name AS changed_by
+      FROM request_status_history h LEFT JOIN users u ON u.id=h.changed_by
+      WHERE h.request_id=$1 ORDER BY h.created_at DESC LIMIT 100`,[historyMatch[1]]);
+    sendJson(res,200,{ok:true,history:q.rows});return true;
+  }
+  const adminAttachmentMatch=pathName.match(new RegExp("(?:/api)?/v1/admin/attachments/([0-9a-f-]{36})$","i"));
+  if(req.method==="GET"&&adminAttachmentMatch){
+    const q=await pool.query("SELECT original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});return true;}
+    const file=q.rows[0],filePath=path.join(uploadDir,file.storage_name);
+    if(!fs.existsSync(filePath)){sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});return true;}
+    res.writeHead(200,{"content-type":file.mime_type,"content-length":file.size_bytes,
+      "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+      "cache-control":"private, no-store","x-content-type-options":"nosniff"});
+    fs.createReadStream(filePath).pipe(res);return true;
   }
   const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
   if(req.method==="PUT"&&statusMatch){
