@@ -1,13 +1,10 @@
 {
   "name": "noavaran-service-api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "API and Telegram webhook starter for Noavaran Service",
+  "description": "Noavaran Service API, PostgreSQL requests and Telegram notifications",
   "main": "app.js",
-  "scripts": {
-    "start": "node app.js"
-  },
-  "engines": {
-    "node": ">=20"
-  }
+  "scripts": { "start": "node app.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "pg": "^8.23.1" }
 }
