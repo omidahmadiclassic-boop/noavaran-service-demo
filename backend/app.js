@@ -444,9 +444,9 @@ async function handleCustomerAuth(req, res, pathName) {
        FROM service_requests r
        LEFT JOIN services s ON s.id=r.service_id
        LEFT JOIN customers c ON c.id=r.customer_id
-       WHERE r.customer_id=$1 OR c.phone=$2
+       WHERE r.customer_id=$1
        ORDER BY r.created_at DESC LIMIT 100`,
-      [customer.customer_id, customer.phone]
+      [customer.customer_id]
     );
     sendJson(res, 200, { ok: true, requests: result.rows });
     return true;
