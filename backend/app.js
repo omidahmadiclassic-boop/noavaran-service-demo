@@ -268,7 +268,10 @@ async function initializeDatabase() {
         ["تعمیر فر برقی، هود و توستر","Electric oven, hood & toaster repair","تعمیر لوازم برقی آشپزخانه","Repair for electric kitchen appliances."],
         ["تعمیر ماشین‌آلات بسته‌بندی","Packaging machinery repair","تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک","Repair for volumetric, weighing, sachet and flow-pack machines."],
         ["نصب و تعویض سینک و روشویی","Sink & washbasin installation","نصب، بازکردن و جایگزینی سینک ظرفشویی و روشویی","Installation, removal and replacement of kitchen sinks and washbasins."],
-        ["نصب و تعویض شیرآلات و تجهیزات تأسیساتی","Plumbing fixture installation","نصب و جایگزینی شیرآلات و تجهیزات مرتبط با خدمات تأسیساتی","Installation and replacement of plumbing fixtures and related fittings."]
+        ["نصب و تعویض شیرآلات و تجهیزات تأسیساتی","Plumbing fixture installation","نصب و جایگزینی شیرآلات و تجهیزات مرتبط با خدمات تأسیساتی","Installation and replacement of plumbing fixtures and related fittings."],
+        ["نصب، راه‌اندازی و سرویس بویلر","Boiler installation, commissioning & service","نصب، راه‌اندازی، تنظیم و سرویس انواع بویلر و تجهیزات موتورخانه.","Installation, commissioning, adjustment and servicing of boilers and boiler-room equipment."],
+        ["نصب، راه‌اندازی و تعمیر دستگاه تصفیه آب صنعتی","Industrial water treatment system installation & repair","نصب، راه‌اندازی، عیب‌یابی و تعمیر دستگاه‌ها و سیستم‌های تصفیه آب صنعتی.","Installation, commissioning, diagnostics and repair of industrial water treatment systems."],
+        ["ساخت و تعمیر تابلو برق صنعتی","Industrial electrical control panel fabrication & repair","طراحی، ساخت، مونتاژ، عیب‌یابی و تعمیر تابلوهای برق و کنترل صنعتی.","Design, fabrication, assembly, diagnostics and repair of industrial electrical and control panels."]
       ];
       for (const item of defaults) {
         const exists = await pool.query("SELECT id FROM services WHERE \"" + faCol + "\"=$1 LIMIT 1",[item[0]]);
