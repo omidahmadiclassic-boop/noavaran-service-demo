@@ -106,4 +106,22 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Noavaran Service API listening on port ${PORT}`);
+  configureTelegramWebhook().catch(err => {
+    console.error("Telegram webhook setup failed:", err.message);
+  });
 });
+
+async function configureTelegramWebhook() {
+  const baseUrl = process.env.PUBLIC_BASE_URL;
+  if (!BOT_TOKEN || !baseUrl || !WEBHOOK_SECRET) {
+    console.log("Telegram webhook setup skipped: configure TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and PUBLIC_BASE_URL.");
+    return;
+  }
+  const webhookUrl = `${baseUrl.replace(/\\/+$/, "")}/api/telegram/webhook`;
+  await telegram("setWebhook", {
+    url: webhookUrl,
+    secret_token: WEBHOOK_SECRET,
+    allowed_updates: ["message"]
+  });
+  console.log("Telegram webhook configured.");
+}
