@@ -474,7 +474,7 @@ async function handleCustomerAuth(req, res, pathName) {
         return true;
       }
       const token = await createCustomerSession(result.rows[0].id);
-      sendJson(res, 200, { ok: true, message: "ورود موفق بود." },
+      sendJson(res, 200, { ok: true, message: "ورود موفق بود.", customer: { fullName: result.rows[0].full_name, phone: result.rows[0].phone } },
         { "set-cookie": sessionCookie(token) });
       return true;
     } catch (err) {
