@@ -280,20 +280,24 @@ async function handleTelegramUpdate(update) {
   } else if (command.startsWith("/schedule ")) {
     const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
     if (!parts) {
-      await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی:\\n/schedule شناسه YYYY-MM-DDTHH:mm YYYY-MM-DDTHH:mm مدت note\\nنمونه:\\n/schedule 25 2026-12-01T10:00 2026-12-01T12:00 2-3 ساعت هماهنگی مراجعه" });
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی (تاریخ‌ها با منطقه زمانی +03:30):\n/schedule شناسه شروع‌مراجعه پایان‌مراجعه مدت زمان‌اتمام توضیح\nنمونه:\n/schedule 25 2026-12-01T10:00:00+03:30 2026-12-01T12:00:00+03:30 2-3ساعت 2026-12-01T18:00:00+03:30 نیاز به بررسی قطعه دارد" });
       return;
     }
-    const [, requestId, visitStart, visitEnd, duration, note] = parts;
+    const [, requestId, visitStart, visitEnd, duration, completion, note] = parts;
     const startDate = new Date(visitStart);
     const endDate = new Date(visitEnd);
-    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) || endDate <= startDate || duration.length > 80 || note.length > 1000) {
+    const completionDate = new Date(completion);
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) ||
+        !Number.isFinite(completionDate.getTime()) || endDate <= startDate ||
+        completionDate < startDate || duration.length > 80 || note.length > 1000) {
       await telegram("sendMessage", { chat_id: chatId, text: "تاریخ‌ها یا اطلاعات زمان‌بندی معتبر نیستند." });
       return;
     }
     const updated = await pool.query(
       `UPDATE service_requests
        SET estimated_visit_start=$2, estimated_visit_end=$3,
-           estimated_duration=$4, schedule_note=$5, updated_at=NOW()
+           estimated_duration=$4, estimated_completion=$5,
+           schedule_note=$6, updated_at=NOW()
        WHERE id=$1
        RETURNING tracking_code`,
       [requestId, startDate, endDate, duration, completionDate, note]
@@ -301,7 +305,7 @@ async function handleTelegramUpdate(update) {
     await telegram("sendMessage", {
       chat_id: chatId,
       text: updated.rowCount
-        ? `زمان مراجعه برای درخواست ${updated.rows[0].tracking_code} ثبت شد.\\nمراجعه: ${visitStart} تا ${visitEnd}\\nمدت تخمینی: ${duration}\\nتوضیح: ${note}`
+        ? `زمان‌بندی درخواست ${updated.rows[0].tracking_code} ثبت شد.\\nمراجعه: ${visitStart} تا ${visitEnd}\\nمدت تخمینی: ${duration}\\nاتمام تقریبی: ${completion}\\nتوضیح: ${note}`
         : "درخواستی با این شناسه پیدا نشد."
     });
   } else {
