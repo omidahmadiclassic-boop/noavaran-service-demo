@@ -1,10 +1,10 @@
 {
   "name": "noavaran-service-api",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Noavaran Service API, PostgreSQL requests and Telegram notifications",
+  "description": "Noavaran Service API with PostgreSQL, request uploads and Telegram notifications",
   "main": "app.js",
   "scripts": { "start": "node app.js" },
   "engines": { "node": ">=20" },
-  "dependencies": { "pg": "^8.23.1" }
+  "dependencies": { "multer": "^2.0.2", "pg": "^8.23.1" }
 }
