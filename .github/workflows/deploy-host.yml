@@ -41,7 +41,8 @@ jobs:
           server: ${{ secrets.CPANEL_FTP_SERVER }}
           username: ${{ secrets.CPANEL_FTP_USERNAME }}
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
-          protocol: ftps
+          protocol: ftp
+          security: strict
           port: 21
           local-dir: ./
           server-dir: /public_html/
@@ -66,7 +67,8 @@ jobs:
           server: ${{ secrets.CPANEL_FTP_SERVER }}
           username: ${{ secrets.CPANEL_FTP_USERNAME }}
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
-          protocol: ftps
+          protocol: ftp
+          security: strict
           port: 21
           local-dir: ./backend/
           server-dir: /noavaran_api/
