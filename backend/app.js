@@ -901,6 +901,28 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  if (req.method==="GET" && pathName.endsWith("/v1/services")) {
+    try {
+      const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
+      return sendJson(res,200,{ok:true,services:result.rows.map(row=>row.service)});
+    } catch(err) {
+      console.error("Public services failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت خدمات انجام نشد."});
+    }
+  }
+  if (req.method==="GET" && pathName.endsWith("/v1/prices")) {
+    try {
+      const result=await pool.query(`SELECT p.id,p.service_id,p.item_title,p.min_price,p.max_price,p.currency,p.note,
+        COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title
+        FROM service_prices p LEFT JOIN services s ON s.id=p.service_id
+        WHERE COALESCE(p.is_active,TRUE)=TRUE ORDER BY p.updated_at DESC`);
+      return sendJson(res,200,{ok:true,prices:result.rows});
+    } catch(err) {
+      console.error("Public prices failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت قیمت‌ها انجام نشد."});
+    }
+  }
+
   try {
     if (await handleAdminRoutes(req, res, pathName)) return;
     if (await handleCustomerAuth(req, res, pathName)) return;
