@@ -623,6 +623,22 @@ async function handleAdminRoutes(req,res,pathName) {
     const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
     sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
   }
+  const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="PUT"&&priceUpdateMatch){
+    const d=JSON.parse(await readBody(req)||"{}");
+    const title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
+    const max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query(
+      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,updated_at=NOW() WHERE id=$1 RETURNING id",
+      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]
+    );
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
+  }
   if(req.method==="GET"&&pathName.endsWith("/admin/prices")){
     const q=await pool.query("SELECT * FROM service_prices ORDER BY updated_at DESC");
     sendJson(res,200,{ok:true,prices:q.rows});return true;
