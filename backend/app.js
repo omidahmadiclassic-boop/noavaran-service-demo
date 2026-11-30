@@ -445,6 +445,9 @@ async function handleCustomerAuth(req, res, pathName) {
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
                        to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title
+              ,(SELECT COALESCE(json_agg(json_build_object(
+                'id',a.id,'name',a.original_name,'url','/api/v1/attachments/'||a.id
+              )), '[]'::json) FROM request_attachments a WHERE a.request_id=r.id) AS attachments
        FROM service_requests r
        LEFT JOIN services s ON s.id=r.service_id
        LEFT JOIN customers c ON c.id=r.customer_id
@@ -932,14 +935,37 @@ const server = http.createServer(async (req, res) => {
   }
 
   // cPanel Passenger may strip the /api mount prefix, so match both forms.
-  const attachmentMatch = pathName.match(/(?:\/api)?\/v1\/attachments\/([0-9a-f-]{36})$/i);
+  const attachmentMatch = pathName.match(/(?:\\/api)?\\/v1\\/attachments\\/([0-9a-f-]{36})$/i);
   if (req.method === "GET" && attachmentMatch) {
-    // Customer files must never be publicly downloadable by UUID alone.
-    // Keep downloads blocked until authenticated customer/admin authorization is implemented.
-    return sendJson(res, 403, {
-      ok: false,
-      error: "Attachment access requires an authenticated account."
-    });
+    try {
+      const customer = await authenticateCustomer(req);
+      if (!customer) return sendJson(res,401,{ok:false,error:"برای دریافت فایل وارد حساب کاربری شوید."});
+      const result = await pool.query(
+        `SELECT a.original_name,a.mime_type,a.size_bytes,a.storage_name
+         FROM request_attachments a
+         JOIN service_requests r ON r.id=a.request_id
+         LEFT JOIN customers c ON c.id=r.customer_id
+         WHERE a.id=$1 AND (r.customer_id=$2 OR c.phone=$3) LIMIT 1`,
+        [attachmentMatch[1],customer.customer_id,customer.phone]
+      );
+      if (!result.rowCount) return sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});
+      const file=result.rows[0],filePath=path.join(uploadDir,file.storage_name);
+      if (!fs.existsSync(filePath)) return sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});
+      res.writeHead(200,{
+        "content-type":file.mime_type,
+        "content-length":file.size_bytes,
+        "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+        "cache-control":"private, no-store",
+        "x-content-type-options":"nosniff",
+        "access-control-allow-origin":PUBLIC_BASE_URL,
+        "vary":"Origin"
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    } catch(err) {
+      console.error("Attachment download failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت فایل انجام نشد."});
+    }
   }
 
   if (req.method === "POST" &&
