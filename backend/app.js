@@ -45,8 +45,12 @@ const upload = multer({
 function sendJson(res, status, data) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff"
+    "access-control-allow-origin": PUBLIC_BASE_URL,
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "cache-control": "no-store"
   });
   res.end(JSON.stringify(data));
 }
@@ -415,9 +419,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
-      "access-control-allow-origin": "*",
+      "access-control-allow-origin": PUBLIC_BASE_URL,
+      "vary": "Origin",
       "access-control-allow-methods": "GET,POST,OPTIONS",
-      "access-control-allow-headers": "content-type,x-telegram-bot-api-secret-token"
+      "access-control-allow-headers": "content-type,x-telegram-bot-api-secret-token",
+      "access-control-max-age": "600"
     });
     return res.end();
   }
@@ -425,9 +431,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" &&
       (pathName === "/" || pathName.endsWith("/api") || pathName.endsWith("/health"))) {
     let database = "not_checked";
+    let schemaReady = false;
     try {
       await pool.query("SELECT 1");
       database = "connected";
+      const schema = await pool.query(
+        "SELECT to_regclass('public.services') IS NOT NULL AND to_regclass('public.service_requests') IS NOT NULL AND to_regclass('public.request_attachments') IS NOT NULL AS ready"
+      );
+      schemaReady = Boolean(schema.rows[0] && schema.rows[0].ready);
     } catch {
       database = "disconnected";
     }
@@ -435,6 +446,7 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: "Noavaran Service API",
       database,
+      schemaReady,
       telegramConfigured: Boolean(BOT_TOKEN && OWNER_CHAT_ID)
     });
   }
@@ -442,28 +454,12 @@ const server = http.createServer(async (req, res) => {
   // cPanel Passenger may strip the /api mount prefix, so match both forms.
   const attachmentMatch = pathName.match(/(?:\/api)?\/v1\/attachments\/([0-9a-f-]{36})$/i);
   if (req.method === "GET" && attachmentMatch) {
-    try {
-      const result = await pool.query(
-        "SELECT original_name,mime_type,storage_name FROM request_attachments WHERE id=$1",
-        [attachmentMatch[1]]
-      );
-      if (!result.rowCount) return sendJson(res, 404, { ok: false, error: "Attachment not found" });
-
-      const filePath = path.join(uploadDir, path.basename(result.rows[0].storage_name));
-      if (!fs.existsSync(filePath)) return sendJson(res, 404, { ok: false, error: "Attachment file missing" });
-
-      res.writeHead(200, {
-        "content-type": result.rows[0].mime_type,
-        "content-length": fs.statSync(filePath).size,
-        "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(result.rows[0].original_name)}`,
-        "x-content-type-options": "nosniff",
-        "cache-control": "private, max-age=300"
-      });
-      return fs.createReadStream(filePath).pipe(res);
-    } catch (err) {
-      console.error("Attachment read failed:", err.message);
-      return sendJson(res, 500, { ok: false, error: "Could not read attachment" });
-    }
+    // Customer files must never be publicly downloadable by UUID alone.
+    // Keep downloads blocked until authenticated customer/admin authorization is implemented.
+    return sendJson(res, 403, {
+      ok: false,
+      error: "Attachment access requires an authenticated account."
+    });
   }
 
   if (req.method === "POST" &&
