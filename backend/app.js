@@ -278,7 +278,7 @@ async function handleTelegramUpdate(update) {
   } else if (command === "/id") {
     await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
   } else if (command.startsWith("/schedule ")) {
-    const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
+    const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
     if (!parts) {
       await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی:\\n/schedule شناسه YYYY-MM-DDTHH:mm YYYY-MM-DDTHH:mm مدت note\\nنمونه:\\n/schedule 25 2026-12-01T10:00 2026-12-01T12:00 2-3 ساعت هماهنگی مراجعه" });
       return;
@@ -296,7 +296,7 @@ async function handleTelegramUpdate(update) {
            estimated_duration=$4, schedule_note=$5, updated_at=NOW()
        WHERE id=$1
        RETURNING tracking_code`,
-      [requestId, startDate, endDate, duration, note]
+      [requestId, startDate, endDate, duration, completionDate, note]
     );
     await telegram("sendMessage", {
       chat_id: chatId,
