@@ -805,6 +805,14 @@ async function handleAdminRoutes(req,res,pathName) {
   const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
   if(req.method==="POST"&&serviceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+      const cols=new Set(meta.rows.map(x=>x.column_name));
+      if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"تغییر وضعیت این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال وجود ندارد."});return true;}
+      const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceUpdateMatch[1]]);
+      if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
     const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
     if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){sendJson(res,400,{ok:false,error:"اطلاعات خدمت معتبر نیست."});return true;}
     const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
@@ -853,6 +861,11 @@ async function handleAdminRoutes(req,res,pathName) {
   const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
   if(req.method==="POST"&&priceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceUpdateMatch[1]]);
+      if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
     const title=String(d.itemTitle||"").trim();
     const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
     const max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
