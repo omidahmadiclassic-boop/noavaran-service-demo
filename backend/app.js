@@ -313,7 +313,7 @@ function requestOriginAllowed(req) {
 }
 
 function sessionCookie(token, maxAge = SESSION_DAYS * 86400) {
-  return `noavaran_session=${token}; Path=/api/v1; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+  return `noavaran_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 function getSessionToken(req) {
