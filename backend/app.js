@@ -321,7 +321,7 @@ async function verifyPassword(password, stored) {
   if (parts.length === 3 && parts[0] === "scrypt") {
     saltHex = parts[1];
     hashHex = parts[2];
-  } else if (/^scrypt[0-9a-f]{224}$/i.test(value)) {
+  } else if (/^scrypt[0-9a-f]{160}$/i.test(value)) {
     // Backward compatibility with hashes created by the original formatter:
     // "scrypt" + 16-byte salt + 64-byte derived key, without separators.
     saltHex = value.slice(6, 38);
