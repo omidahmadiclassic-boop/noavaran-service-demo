@@ -71,6 +71,11 @@ download_service_image 'gas-appliance.jpg' 'https://upload.wikimedia.org/wikiped
 download_service_image 'washing-machine.png' 'https://egiteknik.com/assets/images/teknisi-asia-2.png'
 download_service_image 'electric-oven.jpg' 'https://maxelektro.pl/storage/image/core_files/2025/9/25/abce773613bc086153be61d2bc31b520/jpg/maxelektro/preview/piekarnik-amica-eb7541db-fine.jpg'
 download_service_image 'packaging-machine.png' 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Milk_bag_packaging_machine.jpg'
+download_service_image 'kitchen-sink.jpg' 'https://www.todaysdesignhouse.com/products/sink-kit-with-satin-nickel-faucet-and-strainer_3.jpg?resizeh=600&resizeid=3&resizew=600'
+download_service_image 'plumbing-fixtures.jpg' 'https://images.squarespace-cdn.com/content/v1/561fe37ae4b0acfa4038d04c/1445948982867-YQFCN0CRKCTO9O3F9HKA/com%2Bplumb.jpg?format=750w'
+download_service_image 'industrial-boiler.jpg' 'https://www.temmen-vdi.de/files/cache/images/b/a/2f509ba4bc4ff3436e02d3e69f78c3.jpg'
+download_service_image 'industrial-water-treatment.jpg' 'https://aromaspeciality.com/images/ro-plant-aroma-large.jpg'
+download_service_image 'industrial-control-panel.jpg' 'https://cpimg.tistatic.com/12203043/b/4/Plc-Panel..jpg'
 
 if [[ "$DEPLOYED_COMMIT" == "$NEW_COMMIT" ]]; then
   echo "Backend already deployed; public files reconciled."
