@@ -267,7 +267,7 @@ async function handleTelegramUpdate(update) {
   if (command === "/start" || command === "/help") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام"
+      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام\n/schedule - ثبت زمان تقریبی مراجعه"
     });
   } else if (command === "/status") {
     const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
@@ -278,7 +278,7 @@ async function handleTelegramUpdate(update) {
   } else if (command === "/id") {
     await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
   } else if (command.startsWith("/schedule ")) {
-    const parts = command.match(/^\/schedule\\s+(\\d+)\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+([\\s\\S]+)$/);
+    const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
     if (!parts) {
       await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی:\\n/schedule شناسه YYYY-MM-DDTHH:mm YYYY-MM-DDTHH:mm مدت note\\nنمونه:\\n/schedule 25 2026-12-01T10:00 2026-12-01T12:00 2-3 ساعت هماهنگی مراجعه" });
       return;
