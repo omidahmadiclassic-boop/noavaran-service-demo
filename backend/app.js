@@ -661,7 +661,7 @@ async function handleTelegramUpdate(update) {
   if (command === "/start" || command === "/help") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "ربات نوآوران سرویس متصل است.\\n/status - وضعیت اتصال\\n/id - شناسه تلگرام\\n/schedule - ثبت زمان مراجعه\\n/users - فهرست کاربران (مالک)\\n/adduser - افزودن کاربر (مالک)\\n/removeuser - حذف دسترسی (مالک)\\n/role - تغییر نقش (مالک)\\n/adminsetup - ساخت کد پنل مدیریت (مالک)"
+      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام\n/schedule - ثبت زمان مراجعه\n/users - فهرست کاربران (مالک)\n/adduser - افزودن کاربر (مالک)\n/removeuser - حذف دسترسی (مالک)\n/role - تغییر نقش (مالک)\n/adminsetup - ساخت کد پنل مدیریت (مالک)"
     });
   } else if (command === "/status") {
     const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
@@ -673,11 +673,11 @@ async function handleTelegramUpdate(update) {
     const setupToken = crypto.randomBytes(24).toString("base64url");
     const setupHash = crypto.createHash("sha256").update(setupToken).digest("hex");
     await pool.query("INSERT INTO admin_setup_tokens(token_hash,expires_at) VALUES($1,NOW()+INTERVAL '15 minutes')",[setupHash]);
-    await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\\n${setupToken}\\n\\nاین کد را محرمانه نگه دارید.`});
+    await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\n${setupToken}\n\nاین کد را محرمانه نگه دارید.`});
   } else if (command === "/users" && role === "owner") {
     const result = await pool.query("SELECT chat_id,display_name,role,is_active FROM telegram_users ORDER BY created_at DESC LIMIT 100");
     const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
-    await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\\n" + rows.join("\\n") : "هنوز کاربری اضافه نشده است." });
+    await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\n" + rows.join("\n") : "هنوز کاربری اضافه نشده است." });
   } else if (command.startsWith("/adduser ") && role === "owner") {
     const parts = command.split(/\\s+/); const m = parts.length >= 3 && /^-?\\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
     if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
@@ -734,7 +734,7 @@ async function handleTelegramUpdate(update) {
     await telegram("sendMessage", {
       chat_id: chatId,
       text: updated.rowCount
-        ? `زمان‌بندی درخواست ${updated.rows[0].tracking_code} ثبت شد.\\nمراجعه: ${visitStart} تا ${visitEnd}\\nمدت تخمینی: ${duration}\\nاتمام تقریبی: ${completion}\\nتوضیح: ${note}`
+        ? `زمان‌بندی درخواست ${updated.rows[0].tracking_code} ثبت شد.\nمراجعه: ${visitStart} تا ${visitEnd}\nمدت تخمینی: ${duration}\nاتمام تقریبی: ${completion}\nتوضیح: ${note}`
         : "درخواستی با این شناسه پیدا نشد."
     });
   } else {
