@@ -323,13 +323,16 @@ function customerSessionHeaders(token) {
   ] };
 }
 
-function getSessionToken(req) {
+function getSessionTokens(req) {
   const auth = String(req.headers.authorization || "");
-  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
-  const cookies = String(req.headers.cookie || "").split(";");
-  const item = cookies.map(x => x.trim()).find(x => x.startsWith("noavaran_session="));
-  return item ? decodeURIComponent(item.slice("noavaran_session=".length)) : "";
+  if (auth.startsWith("Bearer ")) return [auth.slice(7).trim()].filter(Boolean);
+  return String(req.headers.cookie || "").split(";")
+    .map(x => x.trim())
+    .filter(x => x.startsWith("noavaran_session="))
+    .map(x => { try { return decodeURIComponent(x.slice("noavaran_session=".length)); } catch { return ""; } })
+    .filter(Boolean);
 }
+function getSessionToken(req) { return getSessionTokens(req)[0] || ""; }
 
 async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -386,20 +389,22 @@ async function createCustomerSession(accountId) {
 }
 
 async function authenticateCustomer(req) {
-  const token = getSessionToken(req);
-  if (!token || token.length > 200) return null;
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const result = await pool.query(
-    `SELECT a.id AS account_id, a.customer_id, a.phone, c.full_name
-     FROM auth_sessions s
-     JOIN customer_accounts a ON a.id=s.account_id
-     LEFT JOIN customers c ON c.id=a.customer_id
-     WHERE s.token_hash=$1 AND s.revoked_at IS NULL
-       AND s.expires_at > NOW() AND a.is_active=TRUE
-     LIMIT 1`,
-    [tokenHash]
-  );
-  return result.rows[0] || null;
+  const tokens = getSessionTokens(req).filter(token => token.length <= 200);
+  for (const token of tokens) {
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const result = await pool.query(
+      `SELECT a.id AS account_id, a.customer_id, a.phone, c.full_name
+       FROM auth_sessions s
+       JOIN customer_accounts a ON a.id=s.account_id
+       LEFT JOIN customers c ON c.id=a.customer_id
+       WHERE s.token_hash=$1 AND s.revoked_at IS NULL
+         AND s.expires_at > NOW() AND a.is_active=TRUE
+       LIMIT 1`,
+      [tokenHash]
+    );
+    if (result.rows[0]) return result.rows[0];
+  }
+  return null;
 }
 
 async function handleCustomerAuth(req, res, pathName) {
@@ -473,7 +478,7 @@ async function handleCustomerAuth(req, res, pathName) {
       const phone = normalizeMobile(data.phone);
       const password = String(data.password || "");
       const result = await pool.query(
-        "SELECT id, customer_id, phone, password_hash FROM customer_accounts WHERE phone=$1 AND is_active=TRUE LIMIT 1",
+        "SELECT a.id, a.customer_id, a.phone, a.password_hash, c.full_name FROM customer_accounts a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.phone=$1 AND a.is_active=TRUE LIMIT 1",
         [phone]
       );
       if (!result.rowCount || !(await verifyPassword(password, result.rows[0].password_hash))) {
@@ -506,7 +511,7 @@ async function handleCustomerAuth(req, res, pathName) {
       await pool.query("UPDATE customer_accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2",[passwordHash,customer.account_id]);
       await pool.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE account_id=$1 AND revoked_at IS NULL",[customer.account_id]);
       const token=await createCustomerSession(customer.account_id);
-      sendJson(res,200,{ok:true,message:"رمز عبور تغییر کرد."},{"set-cookie":sessionCookie(token)});
+      sendJson(res,200,{ok:true,message:"رمز عبور تغییر کرد."},customerSessionHeaders(token));
       return true;
     } catch(err) {
       console.error("Password change failed:",err.message);
