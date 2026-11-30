@@ -316,6 +316,13 @@ function sessionCookie(token, maxAge = SESSION_DAYS * 86400) {
   return `noavaran_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+function customerSessionHeaders(token) {
+  return { "set-cookie": [
+    "noavaran_session=; Path=/api/v1; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+    sessionCookie(token)
+  ] };
+}
+
 function getSessionToken(req) {
   const auth = String(req.headers.authorization || "");
   if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
@@ -446,7 +453,7 @@ async function handleCustomerAuth(req, res, pathName) {
       await client.query("COMMIT");
       const token = await createCustomerSession(account.rows[0].id);
       sendJson(res, 201, { ok: true, customer: { fullName, phone }, message: "حساب کاربری ساخته شد." },
-        { "set-cookie": sessionCookie(token) });
+        customerSessionHeaders(token));
       return true;
     } catch (err) {
       if (client) { try { await client.query("ROLLBACK"); } catch {} }
@@ -475,7 +482,7 @@ async function handleCustomerAuth(req, res, pathName) {
       }
       const token = await createCustomerSession(result.rows[0].id);
       sendJson(res, 200, { ok: true, message: "ورود موفق بود.", customer: { fullName: result.rows[0].full_name, phone: result.rows[0].phone } },
-        { "set-cookie": sessionCookie(token) });
+        customerSessionHeaders(token));
       return true;
     } catch (err) {
       console.error("Customer login failed:", err.message);
@@ -513,7 +520,10 @@ async function handleCustomerAuth(req, res, pathName) {
       const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
       await pool.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL", [tokenHash]);
     }
-    sendJson(res, 200, { ok: true }, { "set-cookie": sessionCookie("", 0) });
+    sendJson(res, 200, { ok: true }, { "set-cookie": [
+      "noavaran_session=; Path=/api/v1; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+      sessionCookie("", 0)
+    ] });
     return true;
   }
 
