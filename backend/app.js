@@ -575,6 +575,26 @@ async function handleAdminRoutes(req,res,pathName) {
       WHERE id=$1 RETURNING tracking_code`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
   }
+  if(req.method==="POST"&&pathName.endsWith("/admin/services")){
+    const d=JSON.parse(await readBody(req)||"{}");
+    const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
+    if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){
+      sendJson(res,400,{ok:false,error:"عنوان فارسی خدمت الزامی است."});return true;
+    }
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    const candidates=[["title_fa",fa],["title",fa],["name",fa],["service_name",fa],["service_title",fa],["label",fa],
+      ["title_en",en],["name_en",en],["service_name_en",en],["description_fa",desc],["description",desc],["details",desc],["is_active",true]];
+    const chosen=[],values=[];
+    for(const [col,val] of candidates){if(cols.has(col)&&!chosen.some(x=>x[0]===col)){chosen.push([col,val]);values.push(val);}}
+    if(!chosen.some(x=>["title_fa","title","name","service_name","service_title","label"].includes(x[0]))){
+      sendJson(res,500,{ok:false,error:"ساختار جدول خدمات نیاز به بررسی مدیر فنی دارد."});return true;
+    }
+    const names=chosen.map(x=>'"'+x[0]+'"').join(",");
+    const params=values.map((_,i)=>"$"+(i+1)).join(",");
+    const q=await pool.query("INSERT INTO services("+names+") VALUES("+params+") RETURNING id",values);
+    sendJson(res,201,{ok:true,serviceId:q.rows[0].id});return true;
+  }
   if(req.method==="GET"&&pathName.endsWith("/admin/services")){
     const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
     sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
