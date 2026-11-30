@@ -697,7 +697,39 @@ async function handleAdminRoutes(req,res,pathName) {
       await client.query('COMMIT');sendJson(res,201,{ok:true,staffId:u.rows[0].id});return true;
     }catch(e){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('Staff create:',e.message);sendJson(res,400,{ok:false,error:'ساخت کاربر انجام نشد.'});return true;}finally{if(client)client.release();}
   }
-  const staffDeleteMatch=pathName.match(new RegExp('/admin/staff/([0-9]+)
+  const staffDeleteMatch=pathName.match(new RegExp('/admin/staff/([0-9]+)$'));
+  if(req.method==='DELETE'&&staffDeleteMatch){
+    if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند کاربر را حذف کند.'});return true;}
+    const id=Number(staffDeleteMatch[1]);
+    const q=await pool.query(`UPDATE users u SET is_active=FALSE,updated_at=NOW() WHERE u.id=$1 AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name IN ('receptionist','technician')) RETURNING id,full_name`,[id]);
+    if(q.rowCount){await pool.query('UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL',[id]);await audit('staff_deactivated','user',id,{name:q.rows[0].full_name});}
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  if(req.method==='GET'&&pathName.endsWith('/admin/technicians')){
+    if(!canAssign){sendJson(res,403,{ok:false,error:'دسترسی ندارید.'});return true;}
+    const q=await pool.query(`SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.name='technician' AND u.is_active=TRUE ORDER BY u.full_name`);
+    sendJson(res,200,{ok:true,technicians:q.rows});return true;
+  }
+  const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
+  if(req.method==='PUT'&&approveScheduleMatch){
+    if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
+    const q=await pool.query(`UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code`,[approveScheduleMatch[1],admin.id]);
+    if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;}
+    await audit('schedule_approved','service_request',Number(approveScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});
+    sendJson(res,200,{ok:true});return true;
+  }
+  const assignMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/assign$'));
+  if(req.method==='PUT'&&assignMatch){
+    if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
+    const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
+    const staff=await pool.query(`SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1`,[staffId]);
+    if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,updated_at=NOW() WHERE id=$1 AND schedule_approved_at IS NOT NULL RETURNING tracking_code",[assignMatch[1],staffId]);
+    if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا زمان درخواست باید تأیید شود یا درخواست پیدا نشد.'});return true;}
+    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code});
+    sendJson(res,200,{ok:true});return true;
+  }
+  const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
   if(req.method==="GET"&&historyMatch){
     if(admin.role==='technician'){
       const owned=await pool.query('SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2',[historyMatch[1],admin.id]);
