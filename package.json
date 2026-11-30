@@ -1,0 +1,13 @@
+{
+  "name": "noavaran-service-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API and Telegram webhook starter for Noavaran Service",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
