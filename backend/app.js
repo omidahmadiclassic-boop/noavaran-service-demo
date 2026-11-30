@@ -53,7 +53,7 @@ function sendJson(res, status, data) {
 
 async function telegram(method, payload = {}) {
   if (!BOT_TOKEN) return null;
-  const response = await fetch(\`https://api.telegram.org/bot\${BOT_TOKEN}/\${method}\`, {
+  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
@@ -81,7 +81,7 @@ async function readBody(req) {
  * attachment table that is new to this API.
  */
 async function initializeDatabase() {
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS request_attachments (
       id UUID PRIMARY KEY,
       request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
@@ -93,7 +93,7 @@ async function initializeDatabase() {
     );
     CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx
       ON request_attachments(request_id);
-  \`);
+  `);
   console.log("DATABASE_READY_LEGACY_SCHEMA");
 }
 
@@ -118,10 +118,10 @@ async function handleTelegramUpdate(update) {
     const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: \`اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: \${result.rows[0].total}\`
+      text: `اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: ${result.rows[0].total}`
     });
   } else if (command === "/id") {
-    await telegram("sendMessage", { chat_id: chatId, text: \`شناسه تلگرام شما: \${chatId}\` });
+    await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
   } else {
     await telegram("sendMessage", { chat_id: chatId, text: "دستور شناخته نشد. /help" });
   }
@@ -166,9 +166,9 @@ async function createRequest(req, res) {
 
     // Keep the existing normalized customer/request schema intact.
     const customerResult = await client.query(
-      \`INSERT INTO customers(full_name, phone, city)
+      `INSERT INTO customers(full_name, phone, city)
        VALUES($1, $2, $3)
-       RETURNING id\`,
+       RETURNING id`,
       [name, phone, city || null]
     );
     const customerId = customerResult.rows[0].id;
@@ -181,20 +181,20 @@ async function createRequest(req, res) {
     );
     const serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
 
-    const trackingCode = \`NS-\${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-\${crypto.randomBytes(3).toString("hex").toUpperCase()}\`;
+    const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const requestResult = await client.query(
-      \`INSERT INTO service_requests
+      `INSERT INTO service_requests
          (tracking_code, customer_id, service_id, description, status)
        VALUES($1, $2, $3, $4, 'pending')
-       RETURNING id, tracking_code, created_at\`,
+       RETURNING id, tracking_code, created_at`,
       [trackingCode, customerId, serviceId, description || null]
     );
     const request = requestResult.rows[0];
 
     // Record the initial state when the history table is available.
     await client.query(
-      \`INSERT INTO request_status_history(request_id, old_status, new_status, note)
-       VALUES($1, NULL, 'pending', 'ثبت درخواست از طریق وب‌سایت')\`,
+      `INSERT INTO request_status_history(request_id, old_status, new_status, note)
+       VALUES($1, NULL, 'pending', 'ثبت درخواست از طریق وب‌سایت')`,
       [request.id]
     );
 
@@ -202,9 +202,9 @@ async function createRequest(req, res) {
     for (const file of files) {
       const attachmentId = crypto.randomUUID();
       await client.query(
-        \`INSERT INTO request_attachments
+        `INSERT INTO request_attachments
           (id, request_id, original_name, mime_type, size_bytes, storage_name)
-         VALUES($1, $2, $3, $4, $5, $6)\`,
+         VALUES($1, $2, $3, $4, $5, $6)`,
         [
           attachmentId,
           request.id,
@@ -218,7 +218,7 @@ async function createRequest(req, res) {
         id: attachmentId,
         name: path.basename(file.originalname),
         type: file.mimetype,
-        url: \`\${PUBLIC_BASE_URL}/api/v1/attachments/\${attachmentId}\`
+        url: `${PUBLIC_BASE_URL}/api/v1/attachments/${attachmentId}`
       });
     }
 
@@ -226,7 +226,7 @@ async function createRequest(req, res) {
 
     if (BOT_TOKEN && OWNER_CHAT_ID) {
       const message =
-        \`🔔 درخواست جدید نوآوران سرویس\n\nکد پیگیری: \${request.tracking_code}\nشماره داخلی: #\${request.id}\nنام: \${name}\nتلفن: \${phone}\nخدمت: \${service}\nشهر: \${city || "—"}\nشرح: \${description || "—"}\nپیوست‌ها: \${attachments.length}\n\${attachments.map((a, i) => \`\${i + 1}. \${a.name}: \${a.url}\`).join("\n")}\nزمان: \${request.created_at.toISOString()}\`;
+        `🔔 درخواست جدید نوآوران سرویس\n\nکد پیگیری: ${request.tracking_code}\nشماره داخلی: #${request.id}\nنام: ${name}\nتلفن: ${phone}\nخدمت: ${service}\nشهر: ${city || "—"}\nشرح: ${description || "—"}\nپیوست‌ها: ${attachments.length}\n${attachments.map((a, i) => `${i + 1}. ${a.name}: ${a.url}`).join("\n")}\nزمان: ${request.created_at.toISOString()}`;
       telegram("sendMessage", {
         chat_id: OWNER_CHAT_ID,
         text: message,
@@ -309,7 +309,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, {
         "content-type": result.rows[0].mime_type,
         "content-length": fs.statSync(filePath).size,
-        "content-disposition": \`inline; filename*=UTF-8''\${encodeURIComponent(result.rows[0].original_name)}\`,
+        "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(result.rows[0].original_name)}`,
         "x-content-type-options": "nosniff",
         "cache-control": "private, max-age=300"
       });
@@ -347,12 +347,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", async () => {
-  console.log(\`Noavaran Service API listening on port \${PORT}\`);
+  console.log(`Noavaran Service API listening on port ${PORT}`);
   try {
     await initializeDatabase();
     if (BOT_TOKEN && WEBHOOK_SECRET && PUBLIC_BASE_URL) {
       await telegram("setWebhook", {
-        url: \`\${PUBLIC_BASE_URL}/api/telegram/webhook\`,
+        url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
         secret_token: WEBHOOK_SECRET,
         allowed_updates: ["message"]
       });
