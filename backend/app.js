@@ -217,6 +217,9 @@ async function initializeDatabase() {
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS assigned_to_user_id BIGINT;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_approved_at TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_approved_by BIGINT;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejected_at TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejected_by BIGINT;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejection_note TEXT;
     CREATE INDEX IF NOT EXISTS idx_requests_assigned_staff ON service_requests(assigned_to_user_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests(status);
@@ -654,7 +657,7 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/requests")){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
-      r.assigned_to_user_id,r.schedule_approved_at,au.full_name AS assigned_to_name,
+      r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
       c.full_name,c.phone,c.city,c.address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
@@ -715,9 +718,19 @@ async function handleAdminRoutes(req,res,pathName) {
   const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
   if(req.method==='PUT'&&approveScheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
-    const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
+    const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
     if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;}
     await audit('schedule_approved','service_request',Number(approveScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});sendJson(res,200,{ok:true});return true;
+  }
+  const rejectScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/reject-schedule$'));
+  if(req.method==='PUT'&&rejectScheduleMatch){
+    if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه رد زمان را ندارید.'});return true;}
+    const d=JSON.parse(await readBody(req)||'{}'),reason=String(d.reason||'').trim();
+    if(reason.length>1000){sendJson(res,400,{ok:false,error:'توضیح بیش از حد طولانی است.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NULL,schedule_approved_by=NULL,schedule_rejected_at=NOW(),schedule_rejected_by=$2,schedule_rejection_note=$3,assigned_to_user_id=NULL,status=CASE WHEN status='approved' THEN 'pending' ELSE status END,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[rejectScheduleMatch[1],admin.id,reason]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    await audit('schedule_rejected','service_request',Number(rejectScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code,reason});
+    sendJson(res,200,{ok:true});return true;
   }
   const assignMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/assign$'));
   if(req.method==='PUT'&&assignMatch){
