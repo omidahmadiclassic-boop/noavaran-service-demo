@@ -1,12 +1,19 @@
 const http = require("node:http");
 const { URL } = require("node:url");
 const { Pool } = require("pg");
+const multer = require("multer");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const OWNER_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || "https://noavaranservice.ir";
+const uploadDir = path.join(__dirname, "uploads");
+fs.mkdirSync(uploadDir, { recursive: true });
+
 const pool = new Pool({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT || 5432),
@@ -17,8 +24,30 @@ const pool = new Pool({
   connectionTimeoutMillis: 10000
 });
 
+const allowedMime = new Set([
+  "image/jpeg", "image/png", "image/webp",
+  "video/mp4", "video/quicktime", "video/webm",
+  "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/x-m4a"
+]);
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir),
+  filename: (_req, file, cb) => cb(null, crypto.randomUUID() + path.extname(file.originalname).toLowerCase().slice(0, 10))
+});
+const upload = multer({
+  storage,
+  limits: { files: 5, fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!allowedMime.has(file.mimetype)) return cb(new Error("فرمت فایل مجاز نیست."));
+    cb(null, true);
+  }
+});
+
 function sendJson(res, status, data) {
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff"
+  });
   res.end(JSON.stringify(data));
 }
 async function telegram(method, payload = {}) {
@@ -31,12 +60,14 @@ async function telegram(method, payload = {}) {
   return result;
 }
 async function readBody(req) {
-  let body = "";
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 1024 * 1024) throw new Error("Request body too large");
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new Error("Request body too large");
+    chunks.push(chunk);
   }
-  return body;
+  return Buffer.concat(chunks).toString("utf8");
 }
 async function initializeDatabase() {
   await pool.query(`
@@ -52,6 +83,16 @@ async function initializeDatabase() {
     );
     CREATE INDEX IF NOT EXISTS service_requests_created_at_idx ON service_requests(created_at DESC);
     CREATE INDEX IF NOT EXISTS service_requests_status_idx ON service_requests(status);
+    CREATE TABLE IF NOT EXISTS request_attachments (
+      id UUID PRIMARY KEY,
+      request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      original_name VARCHAR(255) NOT NULL,
+      mime_type VARCHAR(120) NOT NULL,
+      size_bytes BIGINT NOT NULL,
+      storage_name VARCHAR(255) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx ON request_attachments(request_id);
   `);
   console.log("DATABASE_READY");
 }
@@ -75,44 +116,97 @@ async function handleTelegramUpdate(update) {
     await telegram("sendMessage", { chat_id: chatId, text: "دستور شناخته نشد. /help" });
   }
 }
+function receiveAttachments(req, res) {
+  return new Promise((resolve, reject) => {
+    upload.array("attachments", 5)(req, res, err => err ? reject(err) : resolve());
+  });
+}
+async function createRequest(req, res) {
+  let files = [];
+  let client;
+  try {
+    const contentType = String(req.headers["content-type"] || "");
+    let data;
+    if (contentType.includes("multipart/form-data")) {
+      await receiveAttachments(req, res);
+      files = req.files || [];
+      data = req.body || {};
+    } else {
+      data = JSON.parse(await readBody(req) || "{}");
+    }
+    const name = String(data.name || "").trim();
+    const phone = String(data.phone || "").trim();
+    const service = String(data.service || "").trim();
+    const city = String(data.city || "").trim();
+    const description = String(data.description || "").trim();
+    if (name.length < 2 || phone.length < 7 || !service) throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
+    if (name.length > 160 || phone.length > 40 || service.length > 200 || city.length > 120 || description.length > 5000) throw new Error("طول یکی از فیلدها بیش از حد مجاز است.");
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+    const result = await client.query(
+      "INSERT INTO service_requests(customer_name, phone, service, city, description) VALUES($1,$2,$3,$4,$5) RETURNING id, created_at",
+      [name, phone, service, city || null, description || null]
+    );
+    const row = result.rows[0];
+    const attachments = [];
+    for (const file of files) {
+      const id = crypto.randomUUID();
+      await client.query(
+        "INSERT INTO request_attachments(id, request_id, original_name, mime_type, size_bytes, storage_name) VALUES($1,$2,$3,$4,$5,$6)",
+        [id, row.id, path.basename(file.originalname).slice(0, 255), file.mimetype, file.size, file.filename]
+      );
+      attachments.push({ id, name: path.basename(file.originalname), type: file.mimetype, url: `${PUBLIC_BASE_URL}/api/v1/attachments/${id}` });
+    }
+    await client.query("COMMIT");
+    if (BOT_TOKEN && OWNER_CHAT_ID) {
+      const message = `🔔 درخواست جدید نوآوران سرویس\n\nشماره: #${row.id}\nنام: ${name}\nتلفن: ${phone}\nخدمت: ${service}\nشهر: ${city || "—"}\nشرح: ${description || "—"}\nپیوست‌ها: ${attachments.length}\n${attachments.map((a, i) => `${i + 1}. ${a.name}: ${a.url}`).join("\n")}\nزمان: ${row.created_at.toISOString()}`;
+      telegram("sendMessage", { chat_id: OWNER_CHAT_ID, text: message, disable_web_page_preview: true }).catch(err => console.error("Telegram notification failed:", err.message));
+    }
+    return sendJson(res, 201, { ok: true, request: { id: row.id, createdAt: row.created_at, attachments }, message: "درخواست شما با موفقیت ثبت شد." });
+  } catch (err) {
+    if (client) { try { await client.query("ROLLBACK"); } catch {} }
+    for (const file of files) { try { fs.unlinkSync(file.path); } catch {} }
+    console.error("Request creation failed:", err.message);
+    return sendJson(res, err instanceof multer.MulterError ? 413 : 400, { ok: false, error: err.message || "ثبت درخواست انجام نشد." });
+  } finally {
+    if (client) client.release();
+  }
+}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
-  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const pathName = url.pathname.replace(/\/+$/, "") || "/";
   if (req.method === "OPTIONS") {
     res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-allow-headers": "content-type,x-telegram-bot-api-secret-token" });
     return res.end();
   }
-  if (req.method === "GET" && (path === "/" || path.endsWith("/api") || path.endsWith("/health"))) {
+  if (req.method === "GET" && (pathName === "/" || pathName.endsWith("/api") || pathName.endsWith("/health"))) {
     let database = "not_checked";
     try { await pool.query("SELECT 1"); database = "connected"; } catch { database = "disconnected"; }
     return sendJson(res, 200, { ok: true, service: "Noavaran Service API", database, telegramConfigured: Boolean(BOT_TOKEN && OWNER_CHAT_ID) });
   }
-  if (req.method === "POST" && path.endsWith("/api/v1/requests")) {
+  const attachmentMatch = pathName.match(/\/api\/v1\/attachments\/([0-9a-f-]{36})$/i);
+  if (req.method === "GET" && attachmentMatch) {
     try {
-      const data = JSON.parse(await readBody(req));
-      const name = String(data.name || "").trim();
-      const phone = String(data.phone || "").trim();
-      const service = String(data.service || "").trim();
-      const city = String(data.city || "").trim();
-      const description = String(data.description || "").trim();
-      if (name.length < 2 || phone.length < 7 || !service) return sendJson(res, 400, { ok: false, error: "نام، شماره تماس و نوع خدمت الزامی است." });
-      if (name.length > 160 || phone.length > 40 || service.length > 200 || city.length > 120 || description.length > 5000) return sendJson(res, 400, { ok: false, error: "طول یکی از فیلدها بیش از حد مجاز است." });
-      const result = await pool.query(
-        "INSERT INTO service_requests(customer_name, phone, service, city, description) VALUES($1,$2,$3,$4,$5) RETURNING id, created_at",
-        [name, phone, service, city || null, description || null]
-      );
-      const row = result.rows[0];
-      if (BOT_TOKEN && OWNER_CHAT_ID) {
-        const message = `🔔 درخواست جدید نوآوران سرویس\n\nشماره: #${row.id}\nنام: ${name}\nتلفن: ${phone}\nخدمت: ${service}\nشهر: ${city || "—"}\nشرح: ${description || "—"}\nزمان: ${row.created_at.toISOString()}`;
-        telegram("sendMessage", { chat_id: OWNER_CHAT_ID, text: message }).catch(err => console.error("Telegram notification failed:", err.message));
-      }
-      return sendJson(res, 201, { ok: true, request: { id: row.id, createdAt: row.created_at }, message: "درخواست شما با موفقیت ثبت شد." });
+      const result = await pool.query("SELECT original_name,mime_type,storage_name FROM request_attachments WHERE id=$1", [attachmentMatch[1]]);
+      if (!result.rowCount) return sendJson(res, 404, { ok: false, error: "Attachment not found" });
+      const filePath = path.join(uploadDir, path.basename(result.rows[0].storage_name));
+      if (!fs.existsSync(filePath)) return sendJson(res, 404, { ok: false, error: "Attachment file missing" });
+      res.writeHead(200, {
+        "content-type": result.rows[0].mime_type,
+        "content-length": fs.statSync(filePath).size,
+        "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(result.rows[0].original_name)}`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, max-age=300"
+      });
+      return fs.createReadStream(filePath).pipe(res);
     } catch (err) {
-      console.error("Request creation failed:", err.message);
-      return sendJson(res, 400, { ok: false, error: "ثبت درخواست انجام نشد. لطفاً دوباره تلاش کنید." });
+      console.error("Attachment read failed:", err.message);
+      return sendJson(res, 500, { ok: false, error: "Could not read attachment" });
     }
   }
-  if (req.method === "POST" && path.endsWith("/telegram/webhook")) {
+  if (req.method === "POST" && pathName.endsWith("/api/v1/requests")) return createRequest(req, res);
+  if (req.method === "POST" && pathName.endsWith("/telegram/webhook")) {
     if (!WEBHOOK_SECRET || req.headers["x-telegram-bot-api-secret-token"] !== WEBHOOK_SECRET) return sendJson(res, 403, { ok: false, error: "Forbidden" });
     try {
       const update = JSON.parse(await readBody(req) || "{}");
