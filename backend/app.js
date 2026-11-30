@@ -16,6 +16,7 @@ const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "https://noavaranservice
 const uploadDir = path.join(__dirname, "uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
 
+let databaseInitialized = false;
 const pool = new Pool({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT || 5432),
@@ -229,6 +230,7 @@ async function initializeDatabase() {
       ('viewer', 'فقط مشاهده')
     ON CONFLICT (name) DO NOTHING;
   `);
+  databaseInitialized = true;
   console.log("DATABASE_SCHEMA_READY");
 }
 
@@ -896,7 +898,7 @@ const server = http.createServer(async (req, res) => {
       await pool.query("SELECT 1");
       database = "connected";
       const schema = await pool.query(
-        "SELECT to_regclass('public.services') IS NOT NULL AND to_regclass('public.service_requests') IS NOT NULL AND to_regclass('public.request_attachments') IS NOT NULL AS ready"
+        "SELECT to_regclass('public.services') IS NOT NULL AND to_regclass('public.service_requests') IS NOT NULL AND to_regclass('public.request_attachments') IS NOT NULL AND to_regclass('public.customer_accounts') IS NOT NULL AND to_regclass('public.admin_setup_tokens') IS NOT NULL AS ready"
       );
       schemaReady = Boolean(schema.rows[0] && schema.rows[0].ready);
     } catch {
@@ -1000,22 +1002,42 @@ const server = http.createServer(async (req, res) => {
   return sendJson(res, 404, { ok: false, error: "Not found" });
 });
 
+async function configureTelegramWebhook() {
+  if (!BOT_TOKEN || !WEBHOOK_SECRET || !PUBLIC_BASE_URL || !databaseInitialized) return;
+  try {
+    await telegram("setWebhook", {
+      url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
+      secret_token: WEBHOOK_SECRET,
+      allowed_updates: ["message"]
+    });
+    const info = await telegram("getWebhookInfo");
+    console.log("TELEGRAM_WEBHOOK_CONFIGURED", JSON.stringify({
+      urlConfigured: Boolean(info.result && info.result.url),
+      pendingUpdates: info.result?.pending_update_count || 0,
+      lastErrorDate: info.result?.last_error_date || null,
+      lastErrorMessage: info.result?.last_error_message || null
+    }));
+  } catch (err) {
+    console.error("Telegram webhook setup failed:", err.message);
+  }
+}
+
 server.listen(PORT, "0.0.0.0", async () => {
   console.log(`Noavaran Service API listening on port ${PORT}`);
   try {
     await initializeDatabase();
-    if (BOT_TOKEN && WEBHOOK_SECRET && PUBLIC_BASE_URL) {
-      await telegram("setWebhook", {
-        url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
-        secret_token: WEBHOOK_SECRET,
-        allowed_updates: ["message"]
-      });
-      console.log("TELEGRAM_WEBHOOK_CONFIGURED");
-    }
+    await configureTelegramWebhook();
   } catch (err) {
     console.error("Startup initialization failed:", err.message);
   }
 });
+
+// Retry webhook registration periodically so DNS/SSL recovery does not require
+// a manual Node application restart.
+const webhookRetryTimer = setInterval(() => {
+  configureTelegramWebhook().catch(err => console.error("Webhook retry failed:", err.message));
+}, 5 * 60 * 1000);
+if (webhookRetryTimer.unref) webhookRetryTimer.unref();
 
 process.on("SIGTERM", async () => {
   await pool.end();
