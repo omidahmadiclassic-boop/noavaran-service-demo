@@ -598,7 +598,7 @@ async function handleAdminRoutes(req,res,pathName) {
       if(ADMIN_SETUP_KEY.length<32||token.length!==ADMIN_SETUP_KEY.length||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(ADMIN_SETUP_KEY))){
         sendJson(res,401,{ok:false,error:"کلید بازیابی معتبر نیست."});return true;
       }
-      if(!/^09\\d{9}$/.test(phone)||password.length<12||password.length>128){sendJson(res,400,{ok:false,error:"موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;}
+      if(!/^09\d{9}$/.test(phone)||password.length<12||password.length>128){sendJson(res,400,{ok:false,error:"موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;}
       const q=await pool.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.phone=$1 AND r.name IN ('owner','admin') LIMIT 1",[phone]);
       if(!q.rowCount){sendJson(res,404,{ok:false,error:"حساب مدیر با این شماره پیدا نشد."});return true;}
       const pw=await hashPassword(password);
