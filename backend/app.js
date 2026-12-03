@@ -114,7 +114,7 @@ async function sendSms(phone,message,messageType,requestId=null) {
   try {
     const q=await pool.query("SELECT * FROM sms_settings WHERE id=1 LIMIT 1");
     config=q.rows[0];
-    if(!config?.enabled) return {skipped:true};
+    if(!config?.enabled) return {skipped:true,error:"ارسال پیامک غیرفعال است."};
     provider=config.provider||"kavenegar";
     if(provider!=="kavenegar") throw new Error("در حال حاضر اتصال فعال فقط برای کاوه‌نگار آماده است.");
     const apiKey=decryptSmsApiKey(config);
@@ -1375,10 +1375,12 @@ async function createRequest(req, res) {
 
     await client.query("COMMIT");
 
-    await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
-    const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-      WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin','receptionist')`);
-    for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+    try {
+      await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
+      const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+        WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin','receptionist')`);
+      for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+    } catch(notificationError) { console.error("Staff notification creation failed:",notificationError.message); }
     sendTemplatedSms(phone,"received",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
 
     if (BOT_TOKEN && OWNER_CHAT_ID) {
