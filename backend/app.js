@@ -1452,7 +1452,10 @@ const server = http.createServer(async (req, res) => {
           to_regclass('public.customer_accounts') IS NOT NULL AS customer_accounts,
           to_regclass('public.admin_setup_tokens') IS NOT NULL AS admin_setup_tokens,
           to_regclass('public.auth_sessions') IS NOT NULL AS auth_sessions,
-          to_regclass('public.admin_sessions') IS NOT NULL AS admin_sessions`
+          to_regclass('public.admin_sessions') IS NOT NULL AS admin_sessions,
+          to_regclass('public.notifications') IS NOT NULL AS notifications,
+          to_regclass('public.sms_settings') IS NOT NULL AS sms_settings,
+          to_regclass('public.sms_logs') IS NOT NULL AS sms_logs`
       );
       const checks = schema.rows[0] || {};
       schemaReady = Object.values(checks).every(Boolean);
