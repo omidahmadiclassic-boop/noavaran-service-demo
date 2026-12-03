@@ -125,7 +125,7 @@ async function sendSms(phone,message,messageType,requestId=null) {
     });
     const data=await response.json().catch(()=>({}));
     const providerEntry=Array.isArray(data.entries)?data.entries[0]:null;
-    const ok=response.ok&&Boolean(providerEntry)&&Number(data.return?.status||0)<400;
+    const entryStatus=Number(providerEntry?.status||0);const ok=response.ok&&Boolean(providerEntry)&&Number(data.return?.status||0)<400&&entryStatus>=1&&entryStatus<=2;
     await pool.query(`INSERT INTO sms_logs(request_id,recipient,message_type,message,provider,status,provider_message_id,error_message)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
       [requestId,normalizeMobile(phone),messageType,String(message).slice(0,1000),provider,ok?"sent":"failed",
