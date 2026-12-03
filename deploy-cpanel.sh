@@ -50,6 +50,8 @@ publish_file "$REPO_DIR/sitemap.xml" "$WEB_DIR/sitemap.xml"
 # Publish crawlable SEO landing pages as clean directory URLs.
 SEO_SOURCE_DIR="$REPO_DIR/seo-pages"
 if [[ -d "$SEO_SOURCE_DIR" ]]; then
+  SEO_FILE_LIST="$(mktemp)"
+  find "$SEO_SOURCE_DIR" -type f -name 'index.html' -print0 > "$SEO_FILE_LIST"
   while IFS= read -r -d '' source; do
     relative="${source#"$SEO_SOURCE_DIR"/}"
     destination="$WEB_DIR/services/$relative"
@@ -58,7 +60,8 @@ if [[ -d "$SEO_SOURCE_DIR" ]]; then
       install -m 0644 "$source" "$destination"
       echo "PUBLISHED $destination"
     fi
-  done < <(find "$SEO_SOURCE_DIR" -type f -name 'index.html' -print0)
+  done < "$SEO_FILE_LIST"
+  rm -f "$SEO_FILE_LIST"
 fi
 
 # Keep service-card photos on our own domain instead of depending on third-party hotlinks.
