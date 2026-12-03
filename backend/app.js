@@ -538,7 +538,9 @@ async function handleCustomerAuth(req, res, pathName) {
       !pathName.endsWith("/auth/logout") &&
       !pathName.endsWith("/auth/change-password") &&
       !pathName.endsWith("/auth/me") &&
-      !pathName.endsWith("/customer/requests")) return false;
+      !pathName.endsWith("/customer/requests") &&
+      !pathName.endsWith("/customer/notifications") &&
+      !/\/customer\/notifications\/[0-9]+\/read$/.test(pathName)) return false;
 
   if (!requestOriginAllowed(req)) {
     sendJson(res, 403, { ok: false, error: "Origin not allowed." });
@@ -826,13 +828,13 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/sms-settings")){
-    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را ببیند."});return true;}
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را ببیند."});return true;}
     const q=await pool.query("SELECT provider,sender,enabled,api_key_cipher,templates,updated_at FROM sms_settings WHERE id=1");
     const row=q.rows[0]||{};
     sendJson(res,200,{ok:true,settings:{provider:row.provider||"kavenegar",sender:row.sender||"",enabled:Boolean(row.enabled),hasApiKey:Boolean(row.api_key_cipher),templates:{...defaultSmsTemplates,...(row.templates||{})},updatedAt:row.updated_at||null,secureStorageAvailable:Boolean(smsEncryptionKey())}});return true;
   }
   if(req.method==="POST"&&pathName.endsWith("/admin/sms-settings")){
-    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را تغییر دهد."});return true;}
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را تغییر دهد."});return true;}
     try{
       const d=JSON.parse(await readBody(req)||"{}"),provider=String(d.provider||"kavenegar"),sender=String(d.sender||"").trim(),apiKey=String(d.apiKey||"").trim();
       const enabled=d.enabled===true,templates={...defaultSmsTemplates,...(d.templates||{})};
@@ -854,12 +856,12 @@ async function handleAdminRoutes(req,res,pathName) {
     }catch(err){console.error("SMS settings update:",err.message);sendJson(res,400,{ok:false,error:err.message||"ذخیره تنظیمات پیامک انجام نشد."});return true;}
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/sms-logs")){
-    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی به گزارش پیامک‌ها دسترسی دارد."});return true;}
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی به گزارش پیامک‌ها دسترسی دارد."});return true;}
     const q=await pool.query("SELECT id,request_id,recipient,message_type,message,provider,status,provider_message_id,error_message,created_at FROM sms_logs ORDER BY created_at DESC LIMIT 100");
     sendJson(res,200,{ok:true,logs:q.rows});return true;
   }
   if(req.method==="POST"&&pathName.endsWith("/admin/sms-test")){
-    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند پیامک آزمایشی بفرستد."});return true;}
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند پیامک آزمایشی بفرستد."});return true;}
     const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
     if(!/^09\d{9}$/.test(phone)){sendJson(res,400,{ok:false,error:"شماره موبایل معتبر وارد کنید."});return true;}
     const result=await sendSms(phone,"پیام آزمایشی اتصال پنل پیامکی نوآوران سرویس.","test",null);
