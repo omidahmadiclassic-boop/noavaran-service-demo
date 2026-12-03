@@ -64,6 +64,91 @@ function sendJson(res, status, data, extraHeaders = {}) {
   });
   res.end(JSON.stringify(data));
 }
+ 
+function smsEncryptionKey() {
+  if (ADMIN_SETUP_KEY.length < 32) return null;
+  return crypto.createHash("sha256").update(ADMIN_SETUP_KEY).digest();
+}
+function encryptSmsApiKey(value) {
+  const key=smsEncryptionKey();
+  if(!key) throw new Error("کلید امن ADMIN_SETUP_KEY برای رمزگذاری اطلاعات پیامک تنظیم نشده است.");
+  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",key,iv);
+  const encrypted=Buffer.concat([cipher.update(String(value),"utf8"),cipher.final()]);
+  return {cipher:encrypted.toString("base64"),iv:iv.toString("hex"),tag:cipher.getAuthTag().toString("hex")};
+}
+function decryptSmsApiKey(row) {
+  const key=smsEncryptionKey();
+  if(!key||!row?.api_key_cipher||!row?.api_key_iv||!row?.api_key_tag)return "";
+  const decipher=crypto.createDecipheriv("aes-256-gcm",key,Buffer.from(row.api_key_iv,"hex"));
+  decipher.setAuthTag(Buffer.from(row.api_key_tag,"hex"));
+  return Buffer.concat([decipher.update(Buffer.from(row.api_key_cipher,"base64")),decipher.final()]).toString("utf8");
+}
+const defaultSmsTemplates={
+  new_request:"نوآوران سرویس: درخواست جدید {trackingCode} از {name} ثبت شد.",
+  received:"درخواست شما با کد {trackingCode} در نوآوران سرویس ثبت شد.",
+  approved:"مشتری گرامی {name}، درخواست {trackingCode} تأیید شد. {note}",
+  rejected:"مشتری گرامی {name}، درخواست {trackingCode} تأیید نشد. {note}",
+  status:"وضعیت درخواست {trackingCode} به «{status}» تغییر کرد."
+};
+function renderSmsTemplate(template,data) {
+  return String(template||"").replace(/\{(trackingCode|name|status|note|service)\}/g,(_,key)=>String(data[key]??""));
+}
+async function createStaffNotifications(requestId,title,body,type="new_request") {
+  const users=await pool.query(`SELECT DISTINCT u.id FROM users u
+    JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+    WHERE u.is_active=TRUE AND r.name IN ('owner','admin','receptionist')`);
+  for(const u of users.rows) await pool.query(
+    "INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,$3,$4,$5)",
+    [u.id,requestId,type,title,body]
+  );
+}
+async function createCustomerNotification(customerId,requestId,title,body,type="request_update") {
+  if(!customerId)return;
+  await pool.query(
+    "INSERT INTO notifications(recipient_type,recipient_customer_id,request_id,notification_type,title,body) VALUES('customer',$1,$2,$3,$4,$5)",
+    [customerId,requestId,type,title,body]
+  );
+}
+async function sendSms(phone,message,messageType,requestId=null) {
+  let config=null,provider="kavenegar";
+  try {
+    const q=await pool.query("SELECT * FROM sms_settings WHERE id=1 LIMIT 1");
+    config=q.rows[0];
+    if(!config?.enabled) return {skipped:true};
+    provider=config.provider||"kavenegar";
+    if(provider!=="kavenegar") throw new Error("در حال حاضر اتصال فعال فقط برای کاوه‌نگار آماده است.");
+    const apiKey=decryptSmsApiKey(config);
+    if(!apiKey||!config.sender) throw new Error("کلید API یا شماره فرستنده پیامک تنظیم نشده است.");
+    const form=new URLSearchParams({receptor:normalizeMobile(phone),sender:config.sender,message:String(message).slice(0,1000)});
+    const response=await fetch("https://api.kavenegar.com/v1/"+encodeURIComponent(apiKey)+"/sms/send.json",{
+      method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:form.toString(),signal:AbortSignal.timeout(12000)
+    });
+    const data=await response.json().catch(()=>({}));
+    const providerEntry=Array.isArray(data.entries)?data.entries[0]:null;
+    const ok=response.ok&&Boolean(providerEntry)&&Number(data.return?.status||0)<400;
+    await pool.query(`INSERT INTO sms_logs(request_id,recipient,message_type,message,provider,status,provider_message_id,error_message)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [requestId,normalizeMobile(phone),messageType,String(message).slice(0,1000),provider,ok?"sent":"failed",
+       providerEntry?.messageid?String(providerEntry.messageid):null,ok?null:String(data.return?.message||"پاسخ معتبر از درگاه دریافت نشد.").slice(0,500)]);
+    return {sent:ok};
+  } catch(err) {
+    try { await pool.query(`INSERT INTO sms_logs(request_id,recipient,message_type,message,provider,status,error_message)
+      VALUES($1,$2,$3,$4,$5,'failed',$6)`,
+      [requestId,normalizeMobile(phone),messageType,String(message).slice(0,1000),provider,String(err.message||err).slice(0,500)]); } catch {}
+    console.error("SMS send failed:",err.message);
+    return {sent:false,error:err.message};
+  }
+}
+async function sendTemplatedSms(phone,type,data,requestId=null) {
+  try {
+    const q=await pool.query("SELECT * FROM sms_settings WHERE id=1 LIMIT 1");
+    const templates={...defaultSmsTemplates,...(q.rows[0]?.templates||{})};
+    const message=renderSmsTemplate(templates[type],data);
+    if(message.trim()) return await sendSms(phone,message,type,requestId);
+  } catch(err) { console.error("SMS template failed:",err.message); }
+  return {skipped:true};
+}
+
 
 async function telegram(method, payload = {}) {
   if (!BOT_TOKEN) return null;
@@ -194,6 +279,45 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       sent_at TIMESTAMPTZ
     );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id BIGSERIAL PRIMARY KEY,
+      recipient_type VARCHAR(20) NOT NULL CHECK (recipient_type IN ('staff','customer')),
+      recipient_user_id BIGINT,
+      recipient_customer_id BIGINT,
+      request_id BIGINT,
+      notification_type VARCHAR(50) NOT NULL,
+      title VARCHAR(200) NOT NULL,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      read_at TIMESTAMPTZ,
+      CHECK ((recipient_type='staff' AND recipient_user_id IS NOT NULL AND recipient_customer_id IS NULL)
+          OR (recipient_type='customer' AND recipient_customer_id IS NOT NULL AND recipient_user_id IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_staff_unread ON notifications(recipient_user_id,read_at,created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_notifications_customer_unread ON notifications(recipient_customer_id,read_at,created_at DESC);
+    CREATE TABLE IF NOT EXISTS sms_settings (
+      id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id=1),
+      provider VARCHAR(40) NOT NULL DEFAULT 'kavenegar',
+      sender VARCHAR(40),
+      api_key_cipher TEXT,
+      api_key_iv VARCHAR(64),
+      api_key_tag VARCHAR(64),
+      enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      templates JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sms_logs (
+      id BIGSERIAL PRIMARY KEY,
+      request_id BIGINT,
+      recipient VARCHAR(30) NOT NULL,
+      message_type VARCHAR(50) NOT NULL,
+      message TEXT NOT NULL,
+      provider VARCHAR(40) NOT NULL,
+      status VARCHAR(20) NOT NULL CHECK (status IN ('sent','failed','skipped')),
+      provider_message_id VARCHAR(120),
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS audit_logs (
       id BIGSERIAL PRIMARY KEY,
       actor_user_id BIGINT,
@@ -231,6 +355,7 @@ async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_requests_created ON service_requests(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_history_request ON request_status_history(request_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_status ON telegram_notifications(status);
+    CREATE INDEX IF NOT EXISTS idx_sms_logs_created ON sms_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS request_attachments_request_id_idx ON request_attachments(request_id);
     CREATE INDEX IF NOT EXISTS idx_customer_accounts_phone ON customer_accounts(phone);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
@@ -539,6 +664,20 @@ async function handleCustomerAuth(req, res, pathName) {
     return true;
   }
 
+  if (req.method === "GET" && pathName.endsWith("/customer/notifications")) {
+    const customer=await authenticateCustomer(req);
+    if(!customer){sendJson(res,401,{ok:false,error:"ابتدا وارد حساب کاربری شوید."});return true;}
+    const q=await pool.query("SELECT id,request_id,notification_type,title,body,created_at,read_at FROM notifications WHERE recipient_type='customer' AND recipient_customer_id=$1 ORDER BY created_at DESC LIMIT 100",[customer.customer_id]);
+    sendJson(res,200,{ok:true,notifications:q.rows});return true;
+  }
+  const customerNotificationRead=pathName.match(/\/customer\/notifications\/([0-9]+)\/read$/);
+  if(req.method==="POST"&&customerNotificationRead){
+    const customer=await authenticateCustomer(req);
+    if(!customer){sendJson(res,401,{ok:false,error:"ابتدا وارد حساب کاربری شوید."});return true;}
+    const q=await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND recipient_type='customer' AND recipient_customer_id=$2 RETURNING id",[customerNotificationRead[1],customer.customer_id]);
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+
   if (req.method === "GET" && pathName.endsWith("/customer/requests")) {
     const customer = await authenticateCustomer(req);
     if (!customer) {
@@ -677,6 +816,55 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="GET"&&pathName.endsWith("/admin/me")){
     sendJson(res,200,{ok:true,admin:{id:admin.id,fullName:admin.full_name,phone:admin.phone,role:admin.role}});return true;
   }
+  if(req.method==="GET"&&pathName.endsWith("/admin/notifications")){
+    const q=await pool.query("SELECT id,request_id,notification_type,title,body,created_at,read_at FROM notifications WHERE recipient_type='staff' AND recipient_user_id=$1 ORDER BY created_at DESC LIMIT 100",[admin.id]);
+    sendJson(res,200,{ok:true,notifications:q.rows,unreadCount:q.rows.filter(x=>!x.read_at).length});return true;
+  }
+  const staffNotificationRead=pathName.match(/\/admin\/notifications\/([0-9]+)\/read$/);
+  if(req.method==="POST"&&staffNotificationRead){
+    const q=await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND recipient_type='staff' AND recipient_user_id=$2 RETURNING id",[staffNotificationRead[1],admin.id]);
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/sms-settings")){
+    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را ببیند."});return true;}
+    const q=await pool.query("SELECT provider,sender,enabled,api_key_cipher,templates,updated_at FROM sms_settings WHERE id=1");
+    const row=q.rows[0]||{};
+    sendJson(res,200,{ok:true,settings:{provider:row.provider||"kavenegar",sender:row.sender||"",enabled:Boolean(row.enabled),hasApiKey:Boolean(row.api_key_cipher),templates:{...defaultSmsTemplates,...(row.templates||{})},updatedAt:row.updated_at||null,secureStorageAvailable:Boolean(smsEncryptionKey())}});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/sms-settings")){
+    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را تغییر دهد."});return true;}
+    try{
+      const d=JSON.parse(await readBody(req)||"{}"),provider=String(d.provider||"kavenegar"),sender=String(d.sender||"").trim(),apiKey=String(d.apiKey||"").trim();
+      const enabled=d.enabled===true,templates={...defaultSmsTemplates,...(d.templates||{})};
+      if(provider!=="kavenegar"||sender.length>40||apiKey.length>300){sendJson(res,400,{ok:false,error:"تنظیمات درگاه معتبر نیست."});return true;}
+      for(const key of Object.keys(defaultSmsTemplates)){if(typeof templates[key]!=="string"||templates[key].length>500){sendJson(res,400,{ok:false,error:"یکی از قالب‌های پیامک معتبر نیست."});return true;}}
+      const old=await pool.query("SELECT * FROM sms_settings WHERE id=1");
+      let encrypted=old.rows[0]||{};
+      if(apiKey){const enc=encryptSmsApiKey(apiKey);encrypted={...encrypted,...{api_key_cipher:enc.cipher,api_key_iv:enc.iv,api_key_tag:enc.tag}};}
+      if(enabled&&(!sender||!encrypted.api_key_cipher)){sendJson(res,400,{ok:false,error:"برای فعال‌سازی، شماره فرستنده و کلید API لازم است."});return true;}
+      if(!smsEncryptionKey()){sendJson(res,503,{ok:false,error:"کلید امن سرور برای ذخیره رمزگذاری‌شده کلید API در دسترس نیست."});return true;}
+      await pool.query(`INSERT INTO sms_settings(id,provider,sender,api_key_cipher,api_key_iv,api_key_tag,enabled,templates,updated_at)
+        VALUES(1,$1,$2,$3,$4,$5,$6,$7::jsonb,NOW())
+        ON CONFLICT(id) DO UPDATE SET provider=EXCLUDED.provider,sender=EXCLUDED.sender,
+        api_key_cipher=EXCLUDED.api_key_cipher,api_key_iv=EXCLUDED.api_key_iv,api_key_tag=EXCLUDED.api_key_tag,
+        enabled=EXCLUDED.enabled,templates=EXCLUDED.templates,updated_at=NOW()`,
+        [provider,sender,encrypted.api_key_cipher||null,encrypted.api_key_iv||null,encrypted.api_key_tag||null,enabled,JSON.stringify(templates)]);
+      await audit("sms_settings_updated","sms_settings",1,{provider,enabled,hasApiKey:Boolean(encrypted.api_key_cipher)});
+      sendJson(res,200,{ok:true,message:"تنظیمات پیامک ذخیره شد.",hasApiKey:Boolean(encrypted.api_key_cipher)});return true;
+    }catch(err){console.error("SMS settings update:",err.message);sendJson(res,400,{ok:false,error:err.message||"ذخیره تنظیمات پیامک انجام نشد."});return true;}
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/sms-logs")){
+    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی به گزارش پیامک‌ها دسترسی دارد."});return true;}
+    const q=await pool.query("SELECT id,request_id,recipient,message_type,message,provider,status,provider_message_id,error_message,created_at FROM sms_logs ORDER BY created_at DESC LIMIT 100");
+    sendJson(res,200,{ok:true,logs:q.rows});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/sms-test")){
+    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند پیامک آزمایشی بفرستد."});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
+    if(!/^09\d{9}$/.test(phone)){sendJson(res,400,{ok:false,error:"شماره موبایل معتبر وارد کنید."});return true;}
+    const result=await sendSms(phone,"پیام آزمایشی اتصال پنل پیامکی نوآوران سرویس.","test",null);
+    sendJson(res,result.sent?200:503,{ok:Boolean(result.sent),error:result.error||null});return true;
+  }
   if(req.method==="GET"&&pathName.endsWith("/admin/requests")){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
       r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
@@ -742,6 +930,11 @@ async function handleAdminRoutes(req,res,pathName) {
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
     const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
     if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;}
+    const customer=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[approveScheduleMatch[1]]);
+    if(customer.rowCount){
+      await createCustomerNotification(customer.rows[0].customer_id,Number(approveScheduleMatch[1]),"زمان مراجعه تأیید شد",`زمان پیشنهادی درخواست ${q.rows[0].tracking_code} تأیید شد.`,"schedule_approved");
+      sendTemplatedSms(customer.rows[0].phone,"approved",{trackingCode:q.rows[0].tracking_code,name:customer.rows[0].full_name,note:"زمان مراجعه شما تأیید شد."},Number(approveScheduleMatch[1])).catch(()=>{});
+    }
     await audit('schedule_approved','service_request',Number(approveScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});sendJson(res,200,{ok:true});return true;
   }
   const rejectScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/reject-schedule$'));
@@ -751,6 +944,11 @@ async function handleAdminRoutes(req,res,pathName) {
     if(reason.length>1000){sendJson(res,400,{ok:false,error:'توضیح بیش از حد طولانی است.'});return true;}
     const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NULL,schedule_approved_by=NULL,schedule_rejected_at=NOW(),schedule_rejected_by=$2,schedule_rejection_note=$3,assigned_to_user_id=NULL,status=CASE WHEN status='approved' THEN 'pending' ELSE status END,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[rejectScheduleMatch[1],admin.id,reason]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    const customer=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[rejectScheduleMatch[1]]);
+    if(customer.rowCount){
+      await createCustomerNotification(customer.rows[0].customer_id,Number(rejectScheduleMatch[1]),"زمان پیشنهادی تأیید نشد",`زمان پیشنهادی درخواست ${q.rows[0].tracking_code} تأیید نشد. ${reason||""}`,"schedule_rejected");
+      sendTemplatedSms(customer.rows[0].phone,"rejected",{trackingCode:q.rows[0].tracking_code,name:customer.rows[0].full_name,note:reason||"لطفاً برای هماهنگی زمان جدید با ما تماس بگیرید."},Number(rejectScheduleMatch[1])).catch(()=>{});
+    }
     await audit('schedule_rejected','service_request',Number(rejectScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code,reason});
     sendJson(res,200,{ok:true});return true;
   }
@@ -805,7 +1003,19 @@ async function handleAdminRoutes(req,res,pathName) {
       await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[statusMatch[1],d.status]);
       await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
         [statusMatch[1],old.rows[0].status,d.status,admin.id,String(d.note||"تغییر از پنل مدیریت").slice(0,1000)]);
-      await client.query("COMMIT");await audit('request_status_changed','service_request',Number(statusMatch[1]),{oldStatus:old.rows[0].status,newStatus:d.status,note:String(d.note||'').slice(0,1000),trackingCode:old.rows[0].tracking_code});sendJson(res,200,{ok:true});return true;
+      await client.query("COMMIT");
+      if(old.rows[0].status!==d.status){
+        const info=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[statusMatch[1]]);
+        if(info.rowCount){
+          const statusNames={pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"};
+          await createCustomerNotification(info.rows[0].customer_id,Number(statusMatch[1]),"وضعیت درخواست تغییر کرد",`وضعیت درخواست ${old.rows[0].tracking_code} به «${statusNames[d.status]}» تغییر کرد.`,"status_changed");
+          if(d.status==="approved")sendTemplatedSms(info.rows[0].phone,"approved",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else if(d.status==="cancelled")sendTemplatedSms(info.rows[0].phone,"rejected",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else sendTemplatedSms(info.rows[0].phone,"status",{trackingCode:old.rows[0].tracking_code,status:statusNames[d.status]},Number(statusMatch[1])).catch(()=>{});
+        }
+      }
+      await audit('request_status_changed','service_request',Number(statusMatch[1]),{oldStatus:old.rows[0].status,newStatus:d.status,note:String(d.note||'').slice(0,1000),trackingCode:old.rows[0].tracking_code});
+      sendJson(res,200,{ok:true});return true;
     }catch(e){await client.query("ROLLBACK");console.error("Status update:",e.message);sendJson(res,500,{ok:false,error:"تغییر وضعیت انجام نشد."});return true;}
     finally{client.release();}
   }
@@ -1162,6 +1372,12 @@ async function createRequest(req, res) {
     }
 
     await client.query("COMMIT");
+
+    await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
+    const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+      WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin','receptionist')`);
+    for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+    sendTemplatedSms(phone,"received",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
 
     if (BOT_TOKEN && OWNER_CHAT_ID) {
       const message =
