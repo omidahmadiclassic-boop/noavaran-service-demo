@@ -1280,7 +1280,7 @@ async function handleAdminRoutes(req,res,pathName) {
       AND estimated_visit_start < $4::timestamptz
       AND estimated_visit_end > $3::timestamptz LIMIT 1`,
       [assignment.rows[0].assigned_to_user_id,approveScheduleMatch[1],assignment.rows[0].estimated_visit_start,assignment.rows[0].estimated_visit_end]);
-    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'این بازه زمانی با مأموریت دیگری هم‌پوشانی دارد. زمان دیگری با فاصله حداقل نیم‌ساعت انتخاب کنید.'});return true;}
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'این بازه زمانی با مأموریت دیگری هم‌پوشانی دارد. زمان دیگری انتخاب کنید.'});return true;}
     const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
     const customer=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[approveScheduleMatch[1]]);
     if(customer.rowCount){
@@ -1330,7 +1330,7 @@ async function handleAdminRoutes(req,res,pathName) {
       AND estimated_visit_start < $4::timestamptz
       AND estimated_visit_end > $3::timestamptz LIMIT 1`,
       [staffId,assignMatch[1],request.rows[0].estimated_visit_start,request.rows[0].estimated_visit_end]);
-    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'زمان انتخابی با مأموریت دیگری هم‌پوشانی دارد. زمان دیگری با فاصله حداقل نیم‌ساعت انتخاب کنید.'});return true;}
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'زمان انتخابی با مأموریت دیگری هم‌پوشانی دارد. زمان دیگری انتخاب کنید.'});return true;}
     const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
     if(request.rows[0].fulfillment_type!=="workshop_dropoff") await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
