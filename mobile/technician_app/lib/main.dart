@@ -44,7 +44,7 @@ class _TechnicianHomeState extends State<TechnicianHome> {
   Future<void> _login() async {
     setState(() { loading = true; error = null; });
     try {
-      final result = await NoavaranApi().post('/admin/login', {'phone': phone.text.trim(), 'password': password.text});
+      final result = await NoavaranApi().post('/admin/technician-login', {'phone': phone.text.trim(), 'password': password.text});
       token = result['sessionToken'] as String?;
       if (token == null || token!.isEmpty) throw Exception('توکن ورود دریافت نشد.');
       await NoavaranSession.saveTechnician(token!);
