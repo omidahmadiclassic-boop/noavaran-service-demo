@@ -135,6 +135,33 @@ class _TechnicianHomeState extends State<TechnicianHome> {
     if (mounted) setState(() { loading = false; });
   }
 
+
+  Future<void> _changePassword() async {
+    final current = TextEditingController(), next = TextEditingController(), confirm = TextEditingController();
+    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('درخواست تغییر رمز'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: current, obscureText: true, decoration: const InputDecoration(labelText: 'رمز فعلی')),
+        TextField(controller: next, obscureText: true, decoration: const InputDecoration(labelText: 'رمز جدید (حداقل ۸ کاراکتر)')),
+        TextField(controller: confirm, obscureText: true, decoration: const InputDecoration(labelText: 'تکرار رمز جدید')),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('ارسال درخواست')),
+      ],
+    ));
+    if (accepted != true || !mounted) return;
+    if (next.text.length < 8 || next.text != confirm.text) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('رمز جدید باید حداقل ۸ کاراکتر باشد و تکرار آن یکسان باشد.')));
+      return;
+    }
+    setState(() { loading = true; error = null; });
+    try {
+      final result = await api.post('/admin/password-change', {'currentPassword': current.text, 'newPassword': next.text});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text((result['message'] ?? 'درخواست ثبت شد.').toString())));
+    } catch (e) { error = e.toString().replaceFirst('Exception: ', ''); }
+    if (mounted) setState(() { loading = false; });
+  }
   Future<void> _logout() async {
     try { await api.post('/admin/logout', {}); } catch (_) {}
     await NoavaranSession.clearTechnician();
@@ -166,7 +193,7 @@ class _TechnicianHomeState extends State<TechnicianHome> {
 
     return Scaffold(
       appBar: AppBar(title: Text('مأموریت‌های ${technicianName.isEmpty ? 'سرویس‌کار' : technicianName}'),
-        actions: [IconButton(onPressed: loading ? null : _loadJobs, icon: const Icon(Icons.refresh)), IconButton(onPressed: _logout, icon: const Icon(Icons.logout))]),
+        actions: [IconButton(onPressed: loading ? null : _changePassword, tooltip: "تغییر رمز", icon: const Icon(Icons.password)), IconButton(onPressed: loading ? null : _loadJobs, icon: const Icon(Icons.refresh)), IconButton(onPressed: _logout, icon: const Icon(Icons.logout))]),
       body: RefreshIndicator(onRefresh: _loadJobs, child: ListView(padding: const EdgeInsets.all(14), children: [
         if (error != null) Padding(padding: const EdgeInsets.all(8), child: Text(error!, style: const TextStyle(color: Colors.red))),
         Text('فقط مأموریت‌های ارجاع‌شده به حساب شما نمایش داده می‌شود.', style: Theme.of(context).textTheme.bodySmall),
