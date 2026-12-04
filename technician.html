@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>پنل سرویس‌کار | نوآوران سرویس</title>
+<style>
+:root{--navy:#10283f;--blue:#147d91;--cyan:#28b8bd;--bg:#f2f6f8;--card:#fff;--ink:#172b3b;--muted:#6d7d89;--line:#dce5e9;--red:#b83d36;--green:#167b62}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,Arial,sans-serif;line-height:1.8}button,input,textarea{font:inherit}button{cursor:pointer;border:0;border-radius:9px;padding:10px 15px;background:var(--blue);color:#fff;font-weight:700}button.secondary{background:#e8f0f3;color:var(--navy)}button.danger{background:var(--red)}button:disabled{opacity:.55}.top{background:linear-gradient(120deg,var(--navy),#155b70);color:white;padding:20px}.wrap{max-width:1050px;margin:auto;padding:18px}.topin{display:flex;align-items:center;justify-content:space-between;gap:12px}.top h1{font-size:20px;margin:0}.top a{color:white}.card{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:18px;margin:16px 0;box-shadow:0 6px 24px #10283f0a}.hidden{display:none!important}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}label{display:block;font-size:13px;color:var(--muted);margin:8px 0 5px}input,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}textarea{min-height:75px}.muted{color:var(--muted);font-size:13px}.message{padding:12px;border-radius:9px;margin:12px 0;background:#fff1e9;color:#883e22;white-space:pre-wrap}.message.ok{background:#e6f5ef;color:#17644f}.jobhead{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}.pill{display:inline-block;background:#edf3f5;border-radius:20px;padding:4px 9px;font-size:12px}.actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.detail{background:#f6f9fa;border-radius:10px;padding:12px;margin:10px 0}.detail p{margin:4px 0}.jobtitle{font-size:17px;margin:0}.divider{border:0;border-top:1px solid var(--line);margin:15px 0}a{color:var(--blue)}@media(max-width:600px){.wrap{padding:12px}.card{padding:13px}.topin{align-items:flex-start;flex-direction:column}}
+</style></head>
+<body>
+<header class="top"><div class="wrap topin"><div><h1>نوآوران سرویس | پنل سرویس‌کار</h1><small id="welcome">ورود اختصاصی سرویس‌کار</small></div><div><a href="/admin.html">ورود مدیر</a></div></div></header>
+<main class="wrap">
+<div id="msg" class="message hidden"></div>
+<section id="login" class="card"><h2>ورود سرویس‌کار</h2><p class="muted">این صفحه فقط برای حساب‌های دارای نقش سرویس‌کار است. مدیران از صفحه ورود مدیر استفاده کنند.</p>
+<form id="loginForm" class="grid"><div><label>شماره موبایل</label><input id="phone" required inputmode="tel" autocomplete="username" placeholder="09xxxxxxxxx"></div><div><label>رمز عبور</label><input id="password" type="password" required autocomplete="current-password"></div><div style="align-self:end"><button id="loginBtn">ورود امن</button></div></form></section>
+<section id="dashboard" class="hidden"><div class="jobhead"><div><h2>مأموریت‌های ارجاع‌شده</h2><p class="muted">فقط درخواست‌هایی نمایش داده می‌شوند که به حساب شما ارجاع شده‌اند.</p></div><div class="actions"><button class="secondary" id="refresh">بروزرسانی</button><button class="danger" id="logout">خروج</button></div></div><div id="jobs"></div></section>
+</main>
+<script>
+(()=>{"use strict";
+const API="/api/v1/admin",el=id=>document.getElementById(id);let technician=null,loading=false;
+function message(t,ok=false){el("msg").textContent=t;el("msg").className="message"+(ok?" ok":"");el("msg").classList.remove("hidden");}
+function clearMessage(){el("msg").classList.add("hidden");}
+async function api(path,opts={}){const r=await fetch(API+path,{credentials:"same-origin",...opts,headers:{"content-type":"application/json",...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok||d.ok===false)throw Error(d.error||"خطای ارتباط با سرور");return d;}
+function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+function date(v){return v?new Date(v).toLocaleString("fa-IR-u-ca-persian",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Tehran"}):"زمان ثبت نشده";}
+function status(v){return ({pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"})[v]||v||"—";}
+function showLogin(){el("login").classList.remove("hidden");el("dashboard").classList.add("hidden");}
+function showDashboard(){el("login").classList.add("hidden");el("dashboard").classList.remove("hidden");}
+async function loadJobs(){const d=await api("/technician/jobs");const jobs=d.jobs||[],root=el("jobs");root.replaceChildren();if(!jobs.length){root.append(node("div","در حال حاضر مأموریتی به شما ارجاع نشده است.","card muted"));return;}jobs.forEach(job=>root.append(renderJob(job)));}
+function renderJob(j){
+ const card=node("article",undefined,"card"),head=node("div",undefined,"jobhead"),title=node("h3",j.service_title||"درخواست خدمات","jobtitle"),pill=node("span",status(j.status),"pill");head.append(title,pill);card.append(head);
+ const details=node("div",undefined,"detail");
+ [["کد پیگیری",j.tracking_code],["مشتری",j.customer_name],["تماس",j.customer_phone],["شهر",j.city],["نشانی",j.address],["زمان مراجعه",j.estimated_visit_start?date(j.estimated_visit_start)+" تا "+date(j.estimated_visit_end):"تعیین نشده"],["وضعیت",status(j.status)]].forEach(([k,v])=>{const p=node("p");const b=node("b",k+" : ");p.append(b,document.createTextNode(v||"—"));details.append(p);});
+ if(j.description){const p=node("p","شرح درخواست: "+j.description);details.append(p);}card.append(details);
+ if(Array.isArray(j.attachments)&&j.attachments.length){const files=node("div",undefined,"detail");files.append(node("b","پیوست‌های مشتری"));j.attachments.forEach(a=>{const link=node("a",a.name||"مشاهده فایل");link.href=a.url;link.target="_blank";link.rel="noopener";link.style.display="block";files.append(link);});card.append(files);}
+ const actions=node("div",undefined,"actions");
+ if(j.status==="approved"||j.status==="in_progress"){
+  const start=node("button","شروع کار");start.className="";start.disabled=j.status==="in_progress";start.addEventListener("click",()=>changeStatus(j.id,"in_progress"));actions.append(start);
+ }
+ if(j.status==="in_progress"){
+  const done=node("button","علامت‌گذاری تکمیل");done.className="secondary";done.addEventListener("click",()=>changeStatus(j.id,"completed"));actions.append(done);
+ }
+ const confirm=node("button","تأیید زمان پیشنهادی");confirm.className="secondary";confirm.addEventListener("click",()=>appointment(j.id,"confirmed"));actions.append(confirm);
+ const reject=node("button","عدم پذیرش زمان");reject.className="danger";reject.addEventListener("click",()=>appointment(j.id,"rejected"));actions.append(reject);
+ const propose=node("button","پیشنهاد زمان جایگزین");propose.className="secondary";propose.addEventListener("click",()=>proposeTime(j.id));actions.append(propose);card.append(actions);
+ const hr=node("hr");hr.className="divider";card.append(hr);
+ const form=node("form",undefined,"grid");form.innerHTML="";
+ const diagnosis=field("شرح عیب‌یابی","textarea"),work=field("اقدامات انجام‌شده","textarea"),parts=field("قطعات مصرفی","input"),labor=field("هزینه اجرت (ریال)","number"),partsCost=field("هزینه قطعات (ریال)","number"),note=field("توضیح برای مشتری","input");
+ [diagnosis,work,parts,labor,partsCost,note].forEach(x=>form.append(x.wrap));
+ const submit=node("button","ثبت گزارش تعمیر");submit.type="submit";const box=node("div");box.append(submit);form.append(box);
+ form.addEventListener("submit",async e=>{e.preventDefault();try{await api("/technician/jobs/"+j.id+"/report",{method:"POST",body:JSON.stringify({diagnosis:diagnosis.input.value,workDone:work.input.value,partsUsed:parts.input.value.trim()?[{name:parts.input.value.trim(),quantity:1}]:[],laborCost:Number(labor.input.value||0),partsCost:Number(partsCost.input.value||0),totalCost:Number(labor.input.value||0)+Number(partsCost.input.value||0),customerNote:note.input.value})});message("گزارش تعمیر ذخیره شد.",true);}catch(x){message(x.message);}});
+ card.append(node("h4","گزارش تعمیر"),form);return card;
+}
+function field(label,type){const wrap=node("div"),l=node("label",label),input=document.createElement(type==="textarea"?"textarea":"input");if(type!=="textarea")input.type=type==="number"?"number":"text";if(type==="number"){input.min="0";input.step="1";}wrap.append(l,input);return {wrap,input};}
+async function changeStatus(id,next){try{await api("/technician/jobs/"+id+"/status",{method:"POST",body:JSON.stringify({status:next})});message("وضعیت مأموریت به‌روزرسانی شد.",true);await loadJobs();}catch(e){message(e.message);}}
+async function appointment(id,response){try{await api("/technician/jobs/"+id+"/appointment",{method:"POST",body:JSON.stringify({response})});message("پاسخ زمان‌بندی برای مدیریت ارسال شد.",true);await loadJobs();}catch(e){message(e.message);}}
+async function proposeTime(id){const startText=prompt("زمان پیشنهادی شروع را به فرمت YYYY-MM-DDTHH:mm وارد کنید. مثال: 2026-12-05T10:00");if(!startText)return;const start=new Date(startText);if(!Number.isFinite(start.getTime())){message("تاریخ و ساعت معتبر نیست.");return;}const end=new Date(start.getTime()+2*60*60*1000);try{await api("/technician/jobs/"+id+"/appointment",{method:"POST",body:JSON.stringify({response:"counter_proposed",proposedStart:start.toISOString(),proposedEnd:end.toISOString(),note:"زمان جایگزین پیشنهادی سرویس‌کار"})});message("زمان جایگزین برای مدیریت ارسال شد.",true);await loadJobs();}catch(e){message(e.message);}}
+async function enter(){const d=await api("/me");if(d.admin?.role!=="technician"){throw Error("این حساب سرویس‌کار نیست. برای ورود مدیر از صفحه مدیران استفاده کنید.");}technician=d.admin;el("welcome").textContent="خوش آمدید، "+(technician.fullName||"سرویس‌کار");showDashboard();await loadJobs();}
+el("loginForm").addEventListener("submit",async e=>{e.preventDefault();clearMessage();el("loginBtn").disabled=true;try{await api("/technician-login",{method:"POST",body:JSON.stringify({phone:el("phone").value.trim(),password:el("password").value})});el("password").value="";await enter();}catch(x){message(x.message);showLogin();}finally{el("loginBtn").disabled=false;}});
+el("refresh").addEventListener("click",()=>loadJobs().catch(e=>message(e.message)));
+el("logout").addEventListener("click",async()=>{try{await api("/logout",{method:"POST",body:"{}"});}catch{}technician=null;showLogin();message("از پنل خارج شدید.",true);});
+(async()=>{try{await enter();}catch(e){showLogin();if(!String(e.message).includes("دسترسی مدیریت لازم است"))message(e.message);}})();
+})();
+</script></body></html>
