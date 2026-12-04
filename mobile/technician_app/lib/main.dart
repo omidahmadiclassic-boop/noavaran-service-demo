@@ -125,7 +125,7 @@ class _TechnicianHomeState extends State<TechnicianHome> {
     try {
       await api.post('/technician/jobs/${job['id']}/report', {
         'diagnosis': diagnosis.text, 'workDone': work.text,
-        'partsUsed': usedParts.text.split(RegExp(r'\\r?\\n')).map((x) => x.trim()).where((x) => x.isNotEmpty).map((x) => {'name': x, 'quantity': 1}).toList(),
+        'partsUsed': usedParts.text.split(RegExp(r'\r?\n')).map((x) => x.trim()).where((x) => x.isNotEmpty).map((x) => {'name': x, 'quantity': 1}).toList(),
         'laborCost': laborValue, 'partsCost': partsValue, 'totalCost': laborValue + partsValue,
       });
       await _loadJobs();
