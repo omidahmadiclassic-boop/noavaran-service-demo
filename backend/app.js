@@ -777,14 +777,16 @@ async function handleCustomerAuth(req, res, pathName) {
 }
 
 
-function adminCookie(token, age = 43200) {
-  return `noavaran_admin_session=${token}; Path=/api/v1/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`;
+function adminCookie(token, age = 43200, kind = "admin") {
+  const name=kind==="technician"?"noavaran_technician_session":"noavaran_admin_session";
+  return `${name}=${token}; Path=/api/v1/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`;
 }
-function getAdminToken(req) {
+function getAdminToken(req, kind = "admin") {
   const auth=String(req.headers.authorization||"");
   if(auth.startsWith("Bearer ")) return auth.slice(7).trim();
-  const c=String(req.headers.cookie||"").split(";").map(v=>v.trim()).find(v=>v.startsWith("noavaran_admin_session="));
-  return c?decodeURIComponent(c.slice("noavaran_admin_session=".length)):"";
+  const name=kind==="technician"?"noavaran_technician_session":"noavaran_admin_session";
+  const c=String(req.headers.cookie||"").split(";").map(v=>v.trim()).find(v=>v.startsWith(name+"="));
+  return c?decodeURIComponent(c.slice(name.length+1)):"";
 }
 async function createAdminSession(userId) {
   const token=crypto.randomBytes(32).toString("base64url");
@@ -792,8 +794,8 @@ async function createAdminSession(userId) {
   await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '12 hours')",[userId,hash]);
   return token;
 }
-async function authenticateAdmin(req) {
-  const token=getAdminToken(req); if(!token||token.length>200)return null;
+async function authenticateAdmin(req, kind = "admin") {
+  const token=getAdminToken(req, kind); if(!token||token.length>200)return null;
   const hash=crypto.createHash("sha256").update(token).digest("hex");
   const q=await pool.query(`SELECT u.id,u.full_name,u.phone,r.name AS role FROM admin_sessions a
     JOIN users u ON u.id=a.user_id JOIN user_roles ur ON ur.user_id=u.id
@@ -806,7 +808,12 @@ async function authenticateAdmin(req) {
 async function handleTechnicianRoutes(req,res,pathName) {
   if(!pathName.includes("/technician/")) return false;
   if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
-  const staff=await authenticateAdmin(req);
+  if(req.method==="POST"&&pathName.endsWith("/technician/logout")){
+    const token=getAdminToken(req,"technician");
+    if(token){const hash=crypto.createHash("sha256").update(token).digest("hex");await pool.query("UPDATE admin_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL",[hash]);}
+    sendJson(res,200,{ok:true},{"set-cookie":adminCookie("",0,"technician")});return true;
+  }
+  const staff=await authenticateAdmin(req, "technician");
   if(!staff){sendJson(res,401,{ok:false,error:"برای استفاده از اپ سرویس‌کار وارد شوید."});return true;}
   if(staff.role!=="technician"){sendJson(res,403,{ok:false,error:"این بخش فقط برای حساب سرویس‌کار است."});return true;}
   if(req.method==="GET"&&pathName.endsWith("/technician/me")){
@@ -963,7 +970,7 @@ async function handleAdminRoutes(req,res,pathName) {
       }
       const session=await createAdminSession(q.rows[0].id);
       await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,$2,$3,$4::jsonb)",[q.rows[0].id,technicianLogin?"technician_panel_login":"manager_panel_login","user",JSON.stringify({phone,role:q.rows[0].role})]);
-      sendJson(res,200,{ok:true,sessionToken:session,tokenType:"Bearer",expiresIn:43200},{"set-cookie":adminCookie(session)});return true;
+      sendJson(res,200,{ok:true,sessionToken:session,tokenType:"Bearer",expiresIn:43200},{"set-cookie":adminCookie(session,43200,technicianLogin?"technician":"admin")});return true;
     }catch(e){console.error("Staff login:",e.message);sendJson(res,400,{ok:false,error:"ورود انجام نشد."});return true;}
   }
 
