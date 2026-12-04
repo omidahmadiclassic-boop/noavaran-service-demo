@@ -1008,7 +1008,7 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,result.sent?200:503,{ok:Boolean(result.sent),error:result.error||null});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/requests")){
-    const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
+    const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,r.workshop_received_at,r.workshop_note,
       r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
       tsr.response_status AS technician_schedule_response,tsr.proposed_start AS technician_proposed_start,tsr.proposed_end AS technician_proposed_end,tsr.note AS technician_schedule_note,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
@@ -1464,12 +1464,14 @@ async function createRequest(req, res) {
     const service = String(data.service || "").trim();
     const city = String(data.city || "").trim();
     const description = String(data.description || "").trim();
+    const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
+    const address = String(data.address || "").trim();
 
     if (name.length < 2 || phone.length < 7 || !service) {
       throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
     }
     if (name.length > 150 || phone.length > 30 || service.length > 200 ||
-        city.length > 100 || description.length > 5000) {
+        city.length > 100 || address.length > 500 || description.length > 5000) {
       throw new Error("طول یکی از فیلدها بیش از حد مجاز است.");
     }
 
@@ -1481,17 +1483,17 @@ async function createRequest(req, res) {
     let customerId;
     if (signedInCustomer) {
       const updatedCustomer = await client.query(
-        "UPDATE customers SET full_name=$1, city=$2 WHERE id=$3 RETURNING id",
-        [name, city || "", signedInCustomer.customer_id]
+        "UPDATE customers SET full_name=$1, city=$2, address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$4 RETURNING id",
+        [name, city || "", address, signedInCustomer.customer_id]
       );
       if (!updatedCustomer.rowCount) throw new Error("حساب مشتری پیدا نشد.");
       customerId = updatedCustomer.rows[0].id;
     } else {
       const customerResult = await client.query(
         `INSERT INTO customers(full_name, phone, city, address)
-         VALUES($1, $2, $3, '')
+         VALUES($1, $2, $3, $4)
          RETURNING id`,
-        [name, phone, city || ""]
+        [name, phone, city || "", address]
       );
       customerId = customerResult.rows[0].id;
     }
@@ -1516,10 +1518,10 @@ async function createRequest(req, res) {
     const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const requestResult = await client.query(
       `INSERT INTO service_requests
-         (tracking_code, customer_id, service_id, description, status)
-       VALUES($1, $2, $3, $4, 'pending')
+         (tracking_code, customer_id, service_id, description, status, fulfillment_type)
+       VALUES($1, $2, $3, $4, 'pending', $5)
        RETURNING id, tracking_code, created_at`,
-      [trackingCode, customerId, serviceId, description || null]
+      [trackingCode, customerId, serviceId, description || null, fulfillmentType]
     );
     const request = requestResult.rows[0];
 
