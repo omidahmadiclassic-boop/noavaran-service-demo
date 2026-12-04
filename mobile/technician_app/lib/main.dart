@@ -154,11 +154,11 @@ class _TechnicianHomeState extends State<TechnicianHome> {
             Text('کد پیگیری: ${job['tracking_code'] ?? '—'}'),
             Text('مشتری: ${job['customer_name'] ?? '—'} | ${job['customer_phone'] ?? '—'}'),
             Text('شهر و آدرس: ${job['city'] ?? '—'}، ${job['address'] ?? '—'}'),
-            Text('زمان مراجعه: ${_date(job['estimated_visit_start'])} تا ${_date(job['estimated_visit_end'])}'),
+            Text(job['fulfillment_type'] == 'workshop_dropoff' ? 'نوع مأموریت: تعمیر دستگاه تحویل‌شده به کارگاه' : 'زمان مراجعه: ${_date(job['estimated_visit_start'])} تا ${_date(job['estimated_visit_end'])}'),
             Text('وضعیت: $status | پاسخ زمان: $response'),
             if ((job['description'] ?? '').toString().isNotEmpty) Text('شرح مشکل: ${job['description']}'),
             if (attachments.isNotEmpty) Text('تعداد پیوست‌ها: ${attachments.length}'),
-            if (response == 'pending') Wrap(spacing: 8, children: [
+            if (job['fulfillment_type'] != 'workshop_dropoff' && response == 'pending') Wrap(spacing: 8, children: [
               FilledButton(onPressed: loading ? null : () => _appointment(job, 'confirmed'), child: const Text('تأیید زمان')),
               OutlinedButton(onPressed: loading ? null : () => _appointment(job, 'rejected'), child: const Text('عدم امکان حضور')),
             ]),
