@@ -889,8 +889,8 @@ async function handleAdminRoutes(req,res,pathName) {
     try{
       const d=JSON.parse(await readBody(req)||"{}");
       const token=String(d.setupToken||""),name=String(d.fullName||"").trim(),phone=normalizeMobile(d.phone),password=String(d.password||"");
-      if(token.length<20||name.length<2||!/^09\d{9}$/.test(phone)||password.length<12||password.length>128){
-        sendJson(res,400,{ok:false,error:"کد راه‌اندازی، نام، موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;
+      if(token.length<20||name.length<2||!/^09\d{9}$/.test(phone)||password.length<8||password.length>128){
+        sendJson(res,400,{ok:false,error:"کد راه‌اندازی، نام، موبایل معتبر و رمز حداقل ۸ کاراکتری لازم است."});return true;
       }
       client=await pool.connect();await client.query("BEGIN");
       const owners=await client.query("SELECT COUNT(*)::int AS n FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('owner','admin')");
@@ -923,7 +923,7 @@ async function handleAdminRoutes(req,res,pathName) {
       if(ADMIN_SETUP_KEY.length<32||token.length!==ADMIN_SETUP_KEY.length||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(ADMIN_SETUP_KEY))){
         sendJson(res,401,{ok:false,error:"کلید بازیابی معتبر نیست."});return true;
       }
-      if(!/^09\d{9}$/.test(phone)||password.length<12||password.length>128){sendJson(res,400,{ok:false,error:"موبایل معتبر و رمز حداقل ۱۲ کاراکتری لازم است."});return true;}
+      if(!/^09\d{9}$/.test(phone)||password.length<8||password.length>128){sendJson(res,400,{ok:false,error:"موبایل معتبر و رمز حداقل ۸ کاراکتری لازم است."});return true;}
       const q=await pool.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.phone=$1 AND r.name IN ('owner','admin') LIMIT 1",[phone]);
       if(!q.rowCount){sendJson(res,404,{ok:false,error:"حساب مدیر با این شماره پیدا نشد."});return true;}
       const pw=await hashPassword(password);
@@ -1060,7 +1060,7 @@ async function handleAdminRoutes(req,res,pathName) {
     let client;
     try{
       const d=JSON.parse(await readBody(req)||'{}'),name=String(d.fullName||'').trim(),phone=normalizeMobile(d.phone),password=String(d.password||''),role=String(d.role||'');
-      if(name.length<2||name.length>150||!/^09[0-9]{9}$/.test(phone)||password.length<12||password.length>128||!['admin','technician'].includes(role)){sendJson(res,400,{ok:false,error:'اطلاعات کاربر معتبر نیست.'});return true;}
+      if(name.length<2||name.length>150||!/^09[0-9]{9}$/.test(phone)||password.length<8||password.length>128||!['admin','technician'].includes(role)){sendJson(res,400,{ok:false,error:'اطلاعات کاربر معتبر نیست.'});return true;}
       client=await pool.connect();await client.query('BEGIN');
       const exists=await client.query('SELECT id FROM users WHERE phone=$1 FOR UPDATE',[phone]);
       if(exists.rowCount){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'این شماره قبلاً ثبت شده است.'});return true;}
