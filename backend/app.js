@@ -387,6 +387,7 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_staff_password_requests_pending ON staff_password_change_requests(status,created_at DESC);
+    ALTER TABLE staff_password_change_requests ALTER COLUMN requested_password_hash DROP NOT NULL;
 
     CREATE TABLE IF NOT EXISTS request_attachments (
       id UUID PRIMARY KEY,
@@ -1021,7 +1022,8 @@ async function handleAdminRoutes(req,res,pathName) {
         await client.query("UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2",[target.requested_password_hash,target.user_id]);
         await client.query("UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL",[target.user_id]);
       }
-      await client.query("UPDATE staff_password_change_requests SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",[decision==="approve"?"approved":"rejected",admin.id,target.id]);
+      await client.query("UPDATE staff_password_change_requests SET status=$1,requested_password_hash=CASE WHEN $1='rejected' THEN NULL ELSE requested_password_hash END,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",[decision==="approve"?"approved":"rejected",admin.id,target.id]);
+      await client.query("INSERT INTO notifications(recipient_type,recipient_user_id,notification_type,title,body) VALUES('staff',$1,'password_change_result',$2,$3)",[target.user_id,decision==="approve"?"درخواست تغییر رمز تأیید شد":"درخواست تغییر رمز رد شد",decision==="approve"?"رمز جدید شما اعمال شد؛ با رمز جدید دوباره وارد شوید.":"درخواست تغییر رمز شما توسط مدیر اصلی رد شد."]);
       await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'user',$3,$4::jsonb)",[admin.id,decision==="approve"?"staff_password_change_approved":"staff_password_change_rejected",target.user_id,JSON.stringify({requestId:target.id})]);
       await client.query("COMMIT");
       sendJson(res,200,{ok:true,message:decision==="approve"?"رمز جدید اعمال شد و نشست‌های قبلی کاربر باطل شدند.":"درخواست تغییر رمز رد شد."});return true;
