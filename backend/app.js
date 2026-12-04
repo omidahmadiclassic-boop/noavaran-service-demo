@@ -982,6 +982,9 @@ async function handleAdminRoutes(req,res,pathName) {
   const admin=await authenticateAdmin(req);
   if(!admin){sendJson(res,401,{ok:false,error:"دسترسی مدیریت لازم است."});return true;}
   if(req.method==="GET"&&pathName.endsWith("/admin/me")){
+    if(admin.role==="technician"){
+      sendJson(res,401,{ok:false,error:"برای ورود مدیر، دوباره با حساب مدیر وارد شوید."},{"set-cookie":adminCookie("",0,"admin")});return true;
+    }
     sendJson(res,200,{ok:true,admin:{id:admin.id,fullName:admin.full_name,phone:admin.phone,role:admin.role}});return true;
   }
   // Technician accounts use their own isolated routes. Keep only the
