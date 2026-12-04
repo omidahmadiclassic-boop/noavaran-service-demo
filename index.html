@@ -252,7 +252,37 @@ body.dark #account .account-panel p button#showLoginForm{
 }
 
 
-.contact-action{display:inline-flex;align-self:center;margin-top:8px;padding:8px 14px;border-radius:9px;background:#e4f8f8;color:#087f8b;font-size:13px;font-weight:700}.contact-card p{min-height:24px}.contact-card{cursor:pointer;transition:transform .2s,box-shadow .2s}.contact-card:hover{transform:translateY(-3px);box-shadow:0 12px 28px #0a315020}body.dark .contact-action{background:#173e4b;color:#8ee4e5}\n.seo-links{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:26px auto 0}.seo-links a{display:inline-flex;padding:8px 13px;border:1px solid #c8dce7;border-radius:999px;background:#fff;color:#0d4960;font-size:13px;font-weight:bold}.seo-links a:hover{border-color:#12b8c5;color:#087f8b}body.dark .seo-links a{background:#14283a;border-color:#36566d;color:#bceff0}\n</style><script>
+.contact-action{display:inline-flex;align-self:center;margin-top:8px;padding:8px 14px;border-radius:9px;background:#e4f8f8;color:#087f8b;font-size:13px;font-weight:700}.contact-card p{min-height:24px}.contact-card{cursor:pointer;transition:transform .2s,box-shadow .2s}.contact-card:hover{transform:translateY(-3px);box-shadow:0 12px 28px #0a315020}body.dark .contact-action{background:#173e4b;color:#8ee4e5}\n.seo-links{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:26px auto 0}.seo-links a{display:inline-flex;padding:8px 13px;border:1px solid #c8dce7;border-radius:999px;background:#fff;color:#0d4960;font-size:13px;font-weight:bold}.seo-links a:hover{border-color:#12b8c5;color:#087f8b}body.dark .seo-links a{background:#14283a;border-color:#36566d;color:#bceff0}\n
+/* Mobile-safe theme and navigation behavior */
+@media(max-width:800px){
+  header{z-index:100}
+  .nav{position:relative}
+  .links{z-index:120;max-height:calc(100vh - 90px);overflow-y:auto;box-shadow:0 16px 30px #00132655}
+  .links.open{display:flex !important}
+  .menu{display:inline-flex !important;align-items:center;justify-content:center;min-width:42px;min-height:42px}
+}
+body.dark{color:#e3edf5 !important;background-color:#081522 !important}
+body.dark main,body.dark footer{background-color:transparent}
+body.dark section:not(.hero){background-color:#0b1b2b !important;color:#e3edf5}
+body.dark .request{background-color:#0b1b2b !important}
+body.dark .trust,body.dark .about{background-color:#101f2e !important}
+body.dark .section-head h2,body.dark .section-head p,
+body.dark .request h2,body.dark .request p{color:#e3edf5}
+body.dark .field input,body.dark .field select,body.dark .field textarea{
+  background:#0c1c2b !important;color:#f1f6fa !important;border-color:#365066 !important
+}
+body.dark .field label{color:#d8e6f0 !important}
+body.dark .formbox,body.dark .tick,body.dark .contact-card,
+body.dark .part-card,body.dark .account-panel,body.dark .app-download-card{
+  background:#12283b !important;color:#e3edf5 !important;border-color:#2c4b62 !important
+}
+body.dark .part-card h3,body.dark .account-panel h3,
+body.dark .contact-card b,body.dark .app-download-card h3{color:#eef7fc !important}
+body.dark .part-meta,body.dark .contact-card p,body.dark .section-head p{color:#b4c7d6 !important}
+body.dark .links.open{background:#071b35 !important}
+body.dark .theme-toggle{background:#e5f4fb !important;color:#09213a !important}
+
+</style><script>
 (()=>{try{const u=new URL(window.location.href);if(u.searchParams.get("utm_source")==="chatgpt.com"){u.searchParams.delete("utm_source");const clean=u.pathname+(u.search?u.search:"")+u.hash;window.history.replaceState(window.history.state,"",clean);}}catch(e){}})();
 </script>
 </head>
@@ -297,11 +327,42 @@ async function loadPublicPrices(){try{const r=await fetch("/api/v1/prices");cons
 function openServiceDetails(service){const title=service[lang==="fa"?1:3],description=service[lang==="fa"?2:4]||"",serviceId=service[6];const rows=publicPriceRows.filter(p=>serviceId!=null&&String(p.service_id)===String(serviceId));const backdrop=document.createElement("div");backdrop.className="service-detail-backdrop";backdrop.addEventListener("click",e=>{if(e.target===backdrop)backdrop.remove()});const dialog=document.createElement("section");dialog.className="service-detail-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",title);const close=document.createElement("button");close.type="button";close.className="service-detail-close";close.textContent="×";close.setAttribute("aria-label",lang==="fa"?"بستن":"Close");close.addEventListener("click",()=>backdrop.remove());dialog.append(close);const heading=document.createElement("h2");heading.textContent=title;dialog.append(heading);const desc=document.createElement("p");desc.textContent=description|| (lang==="fa"?"شرح این خدمت به‌زودی تکمیل می‌شود.":"Service details will be updated soon.");dialog.append(desc);const sub=document.createElement("h3");sub.textContent=lang==="fa"?"قطعات و هزینه‌های تقریبی":"Parts & estimated costs";dialog.append(sub);if(rows.length){const table=document.createElement("table");table.className="service-detail-table";const thead=document.createElement("thead"),hr=document.createElement("tr");[lang==="fa"?"قطعه / خدمت":"Part / Service",lang==="fa"?"بازه قیمت":"Price range",lang==="fa"?"توضیحات":"Notes"].forEach(t=>{const th=document.createElement("th");th.textContent=t;hr.append(th)});thead.append(hr);table.append(thead);const tbody=document.createElement("tbody");const fmt=n=>n==null?"":Number(n).toLocaleString(lang==="fa"?"fa-IR":"en-US");rows.forEach(p=>{const tr=document.createElement("tr");const name=document.createElement("td");name.textContent=p.item_title||"—";const price=document.createElement("td");price.className="service-detail-price";if(p.min_price==null&&p.max_price==null)price.textContent=lang==="fa"?"استعلام قیمت":"Ask for price";else if(p.min_price!=null&&p.max_price!=null&&Number(p.min_price)!==Number(p.max_price))price.textContent=fmt(p.min_price)+" تا "+fmt(p.max_price)+(lang==="fa"?" ریال":" IRR");else price.textContent=fmt(p.min_price??p.max_price)+(lang==="fa"?" ریال":" IRR");const note=document.createElement("td");note.textContent=p.note||"—";tr.append(name,price,note);tbody.append(tr)});table.append(tbody);dialog.append(table);}else{const empty=document.createElement("div");empty.className="service-detail-note";empty.textContent=lang==="fa"?"هنوز قطعه یا قیمت مشخصی برای این خدمت ثبت نشده است. برای دریافت قیمت با ما تماس بگیرید.":"No parts or prices have been listed for this service yet. Contact us for an estimate.";dialog.append(empty);}const note=document.createElement("div");note.className="service-detail-note";note.textContent=lang==="fa"?"قیمت‌ها حدودی هستند و ممکن است با توجه به مدل دستگاه، نوع قطعه و شرایط تعمیر تغییر کنند. قیمت نهایی پس از بررسی اعلام می‌شود.":"Prices are estimates and may vary by model, part availability and repair conditions. Final pricing is confirmed after inspection.";dialog.append(note);const actions=document.createElement("div");actions.className="service-detail-actions";const request=document.createElement("button");request.className="btn primary";request.type="button";request.textContent=lang==="fa"?"ثبت درخواست این خدمت":"Request this service";request.addEventListener("click",()=>{const option=Array.from(select.options).find(o=>o.value===title);if(option)select.value=title;backdrop.remove();const form=document.getElementById("requestForm");if(form)form.scrollIntoView({behavior:"smooth",block:"center"});});const contact=document.createElement("a");contact.className="btn outline";contact.href="https://wa.me/+989128468437";contact.target="_blank";contact.rel="noopener";contact.textContent=lang==="fa"?"استعلام در واتساپ":"Ask on WhatsApp";actions.append(request,contact);dialog.append(actions);backdrop.append(dialog);document.body.append(backdrop);close.focus();}
 function setLang(){document.documentElement.lang=lang;document.documentElement.dir=lang==="fa"?"rtl":"ltr";document.querySelectorAll("[data-fa]").forEach(el=>{el.innerHTML=el.dataset[lang]});document.getElementById("lang").textContent=lang==="fa"?"EN":"FA";updateCustomerPortalButton();renderServices();renderParts()}
 const themeToggle=document.getElementById("themeToggle");
-function setTheme(dark){document.body.classList.toggle("dark",dark);themeToggle.textContent=dark?"☀️":"🌙";themeToggle.title=dark?(lang==="fa"?"حالت روز":"Light mode"):(lang==="fa"?"حالت شب":"Dark mode");themeToggle.setAttribute("aria-label",themeToggle.title);try{localStorage.setItem("noavaran-theme",dark?"dark":"light")}catch(e){}}
+function setTheme(dark){
+  document.body.classList.toggle("dark",Boolean(dark));
+  document.documentElement.dataset.theme=dark?"dark":"light";
+  themeToggle.textContent=dark?"☀️":"🌙";
+  themeToggle.title=dark?(lang==="fa"?"حالت روز":"Light mode"):(lang==="fa"?"حالت شب":"Dark mode");
+  themeToggle.setAttribute("aria-label",themeToggle.title);
+  themeToggle.setAttribute("aria-pressed",String(Boolean(dark)));
+  try{localStorage.setItem("noavaran-theme",dark?"dark":"light")}catch(e){}
+}
 let savedTheme="light";try{savedTheme=localStorage.getItem("noavaran-theme")||"light"}catch(e){}setTheme(savedTheme==="dark");
 themeToggle.addEventListener("click",()=>setTheme(!document.body.classList.contains("dark")));
+themeToggle.addEventListener("touchend",event=>{event.preventDefault();setTheme(!document.body.classList.contains("dark"));},{passive:false});
 document.getElementById("lang").addEventListener("click",()=>{lang=lang==="fa"?"en":"fa";setLang();setTheme(document.body.classList.contains("dark"))});
-document.getElementById("menu").addEventListener("click",()=>document.getElementById("links").classList.toggle("open"));
+const menuButton=document.getElementById("menu");
+const mobileLinks=document.getElementById("links");
+menuButton.setAttribute("aria-expanded","false");
+menuButton.setAttribute("aria-controls","links");
+menuButton.setAttribute("aria-label",lang==="fa"?"باز کردن منو":"Open menu");
+menuButton.addEventListener("click",()=>{
+  const opening=!mobileLinks.classList.contains("open");
+  mobileLinks.classList.toggle("open",opening);
+  menuButton.setAttribute("aria-expanded",String(opening));
+  menuButton.textContent=opening?"✕":"☰";
+  menuButton.setAttribute("aria-label",opening?(lang==="fa"?"بستن منو":"Close menu"):(lang==="fa"?"باز کردن منو":"Open menu"));
+});
+document.addEventListener("click",event=>{
+  if(!mobileLinks.classList.contains("open"))return;
+  if(mobileLinks.contains(event.target)||menuButton.contains(event.target))return;
+  mobileLinks.classList.remove("open");menuButton.setAttribute("aria-expanded","false");menuButton.textContent="☰";
+});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&mobileLinks.classList.contains("open")){
+    mobileLinks.classList.remove("open");menuButton.setAttribute("aria-expanded","false");menuButton.textContent="☰";
+  }
+});
+
 
 const customerPortal=document.getElementById("account");
 let signedInCustomer=null;
