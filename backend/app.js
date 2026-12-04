@@ -387,6 +387,9 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     ALTER TABLE service_prices ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS availability_status VARCHAR(24) NOT NULL DEFAULT 'active';
+    UPDATE services SET availability_status=CASE WHEN COALESCE(is_active,TRUE)=FALSE THEN 'unavailable' ELSE COALESCE(NULLIF(availability_status,''),'active') END
+      WHERE availability_status IS NULL OR availability_status='' OR (COALESCE(is_active,TRUE)=FALSE AND availability_status='active');
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_start TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_end TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_duration TEXT;
@@ -1271,6 +1274,13 @@ async function handleAdminRoutes(req,res,pathName) {
   const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
   if(req.method==="POST"&&serviceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="setAvailability"){
+      const status=String(d.availabilityStatus||"");
+      if(!["active","unavailable","coming_soon"].includes(status)){sendJson(res,400,{ok:false,error:"وضعیت خدمت معتبر نیست."});return true;}
+      const q=await pool.query("UPDATE services SET availability_status=$2,is_active=($2='active') WHERE id=$1 RETURNING id,is_active,availability_status",[serviceUpdateMatch[1],status]);
+      if(q.rowCount)await audit("service_availability_changed","service",Number(serviceUpdateMatch[1]),{availabilityStatus:status});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),availabilityStatus:q.rows[0]?.availability_status});return true;
+    }
     if(d.action==="toggle"){
       const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
       const cols=new Set(meta.rows.map(x=>x.column_name));
@@ -1542,10 +1552,23 @@ async function createRequest(req, res) {
     let serviceId = null;
     if (serviceLabelColumn) {
       const serviceResult = await client.query(
-        `SELECT id FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+        `SELECT id,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
         [service]
       );
-      serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
+      if(serviceResult.rowCount){
+        const serviceRow=serviceResult.rows[0];
+        const state=serviceRow.availability_status;
+        if(!serviceRow.is_active||state!=="active"){
+          await client.query("ROLLBACK");
+          sendJson(res,409,{ok:false,error:state==="coming_soon"?"این خدمت به‌زودی در دسترس قرار می‌گیرد و فعلاً امکان ثبت درخواست ندارد.":"این خدمت در حال حاضر ارائه نمی‌شود و امکان ثبت درخواست ندارد.",availabilityStatus:state});
+          return;
+        }
+        serviceId=serviceRow.id;
+      } else {
+        await client.query("ROLLBACK");
+        sendJson(res,400,{ok:false,error:"خدمت انتخاب‌شده معتبر نیست."});
+        return;
+      }
     }
 
     const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -1718,7 +1741,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method==="GET" && pathName.endsWith("/v1/services")) {
     try {
-      const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
+      const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
       const images=readServiceImageMap();
       return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
     } catch(err) {
