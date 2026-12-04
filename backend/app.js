@@ -1521,7 +1521,7 @@ async function handleAdminRoutes(req,res,pathName) {
     }
     const q=await pool.query(
       "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,is_active=COALESCE($7,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
-      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
+      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRT").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
     );
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
   }
