@@ -843,14 +843,26 @@ async function handleTechnicianRoutes(req,res,pathName) {
     if(!allowed.includes(response)||(response==="counter_proposed"&&(!start||!end||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start))||String(d.note||"").length>1000){
       sendJson(res,400,{ok:false,error:"پاسخ یا زمان پیشنهادی معتبر نیست."});return true;
     }
-    const q=await pool.query("SELECT id,tracking_code,assigned_to_user_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[appointment[1],staff.id]);
-    if(!q.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-    await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
-      response_status=EXCLUDED.response_status,proposed_start=EXCLUDED.proposed_start,proposed_end=EXCLUDED.proposed_end,
-      note=EXCLUDED.note,updated_at=NOW()`,[appointment[1],staff.id,response,start,end,String(d.note||"").slice(0,1000)]);
-    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) SELECT 'staff',u.id,$1,'technician_schedule_response',$2,$3 FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name IN ('owner','admin')",[appointment[1],"پاسخ سرویس‌کار به زمان مأموریت",response==="confirmed"?"سرویس‌کار زمان پیشنهادی را تأیید کرد.":response==="rejected"?"سرویس‌کار زمان پیشنهادی را نپذیرفت.":"سرویس‌کار زمان دیگری پیشنهاد کرده است."]);
-    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_schedule_response','service_request',$2,$3::jsonb)",[staff.id,appointment[1],JSON.stringify({response,note:d.note||"",proposedStart:start,proposedEnd:end})]);
+    const client=await pool.connect();
+    let q;
+    try{
+      await client.query("BEGIN");
+      q=await client.query("SELECT id,tracking_code,assigned_to_user_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2 FOR UPDATE",[appointment[1],staff.id]);
+      if(!q.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+      await client.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
+        response_status=EXCLUDED.response_status,proposed_start=EXCLUDED.proposed_start,proposed_end=EXCLUDED.proposed_end,
+        note=EXCLUDED.note,updated_at=NOW()`,[appointment[1],staff.id,response,start,end,String(d.note||"").slice(0,1000)]);
+      if(response==="rejected"){
+        await client.query(`UPDATE service_requests SET assigned_to_user_id=NULL,schedule_approved_at=NULL,schedule_approved_by=NULL,
+          updated_at=NOW() WHERE id=$1 AND assigned_to_user_id=$2`,[appointment[1],staff.id]);
+      }
+      await client.query("COMMIT");
+    }catch(e){await client.query("ROLLBACK");throw e;}
+    finally{client.release();}
+
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) SELECT 'staff',u.id,$1,'technician_schedule_response',$2,$3 FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name IN ('owner','admin')",[appointment[1],"پاسخ سرویس‌کار به زمان مأموریت",response==="confirmed"?"سرویس‌کار زمان پیشنهادی را تأیید کرد.":response==="rejected"?"سرویس‌کار مأموریت را نپذیرفت؛ ارجاع برداشته شد و درخواست برای ارجاع مجدد آزاد است.":"سرویس‌کار زمان دیگری پیشنهاد کرده است."]);
+    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_schedule_response','service_request',$2,$3::jsonb)",[staff.id,appointment[1],JSON.stringify({response,note:d.note||"",proposedStart:start,proposedEnd:end,assignmentRemoved:response==="rejected"})]);
     sendJson(res,200,{ok:true,message:"پاسخ شما برای مدیریت ارسال شد."});return true;
   }
   const report=pathName.match(/\/technician\/jobs\/([0-9]+)\/report$/);
