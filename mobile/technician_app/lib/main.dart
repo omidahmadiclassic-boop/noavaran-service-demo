@@ -25,7 +25,7 @@ class _TechnicianHomeState extends State<TechnicianHome> {
   String? token, error;
   String technicianName = '';
   bool loading = false;
-  List<dynamic> jobs = [];
+  List<dynamic> jobs = [], notifications = [];
   final phone = TextEditingController(), password = TextEditingController();
   NoavaranApi get api => NoavaranApi(token: token);
 
@@ -56,8 +56,9 @@ class _TechnicianHomeState extends State<TechnicianHome> {
   Future<void> _loadJobs() async {
     final identity = await api.get('/technician/me');
     technicianName = (identity['technician']?['fullName'] ?? '').toString();
-    final data = await api.get('/technician/jobs');
-    jobs = (data['jobs'] as List?) ?? [];
+    final data = await Future.wait([api.get('/technician/jobs'), api.get('/admin/notifications')]);
+    jobs = (data[0]['jobs'] as List?) ?? [];
+    notifications = (data[1]['notifications'] as List?) ?? [];
     if (mounted) setState(() {});
   }
 
@@ -169,6 +170,10 @@ class _TechnicianHomeState extends State<TechnicianHome> {
       body: RefreshIndicator(onRefresh: _loadJobs, child: ListView(padding: const EdgeInsets.all(14), children: [
         if (error != null) Padding(padding: const EdgeInsets.all(8), child: Text(error!, style: const TextStyle(color: Colors.red))),
         Text('فقط مأموریت‌های ارجاع‌شده به حساب شما نمایش داده می‌شود.', style: Theme.of(context).textTheme.bodySmall),
+        if (notifications.isNotEmpty) ...[
+          Text('اعلان‌های مدیریت', style: Theme.of(context).textTheme.titleMedium),
+          ...notifications.take(5).map((n) => Card(child: ListTile(leading: const Icon(Icons.notifications_active_outlined), title: Text((n['title'] ?? '').toString()), subtitle: Text((n['body'] ?? '').toString())))),
+        ],
         if (jobs.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('فعلاً مأموریتی به شما ارجاع نشده است.'))),
         ...jobs.map((raw) {
           final job = Map<String, dynamic>.from(raw as Map);
