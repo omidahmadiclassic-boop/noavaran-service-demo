@@ -1099,6 +1099,8 @@ async function handleAdminRoutes(req,res,pathName) {
         sendJson(res,401,{ok:false,error:'رمز فعلی مدیر اصلی صحیح نیست.'});return true;
       }
       client=await pool.connect();await client.query('BEGIN');
+      const stillOwner=await client.query("SELECT u.id FROM users u WHERE u.id=$1 AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name='owner') FOR UPDATE",[admin.id]);
+      if(!stillOwner.rowCount){await client.query('ROLLBACK');sendJson(res,403,{ok:false,error:'حساب شما دیگر مالک اصلی نیست؛ انتقال مالکیت انجام نشد.'});return true;}
       const target=await client.query(`SELECT u.id,u.full_name,u.phone FROM users u
         JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
         WHERE u.phone=$1 AND u.is_active=TRUE AND r.name='admin' FOR UPDATE OF u`,[phone]);
