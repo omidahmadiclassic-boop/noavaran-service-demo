@@ -1125,7 +1125,8 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,200,{ok:true,message:"دریافت دستگاه در کارگاه ثبت شد."});return true;
   }
   const assignMatch=pathName.match(/\/admin\/requests\/([0-9]+)\/assign$/);
-  if(!canAssign{sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
+  if(req.method==="POST"&&assignMatch){
+    if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
     const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
     const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
     if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
