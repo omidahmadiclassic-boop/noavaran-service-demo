@@ -1058,6 +1058,33 @@ async function handleAdminRoutes(req,res,pathName) {
     const q=await pool.query("SELECT u.id,u.full_name,u.phone,u.is_active,u.created_at,r.name AS role FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('admin','technician') ORDER BY u.created_at DESC");
     sendJson(res,200,{ok:true,staff:q.rows});return true;
   }
+  if(req.method==='POST'&&pathName.endsWith('/admin/staff/promote')){
+    if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند نقش کاربران را تغییر دهد.'});return true;}
+    let client;
+    try{
+      const d=JSON.parse(await readBody(req)||'{}'),phone=normalizeMobile(d.phone);
+      if(!/^09[0-9]{9}$/.test(phone)){sendJson(res,400,{ok:false,error:'شماره موبایل معتبر نیست.'});return true;}
+      client=await pool.connect();await client.query('BEGIN');
+      const existing=await client.query(`SELECT u.id,u.full_name,u.is_active,
+        BOOL_OR(r.name='owner') AS is_owner
+        FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id
+        LEFT JOIN roles r ON r.id=ur.role_id
+        WHERE u.phone=$1 GROUP BY u.id FOR UPDATE`,[phone]);
+      if(!existing.rowCount){await client.query('ROLLBACK');sendJson(res,404,{ok:false,error:'برای این شماره حساب قبلی پیدا نشد.'});return true;}
+      if(existing.rows[0].is_owner){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'نقش مدیر اصلی قابل تبدیل نیست.'});return true;}
+      const role=await client.query("SELECT id FROM roles WHERE name='admin' LIMIT 1");
+      if(!role.rowCount){await client.query('ROLLBACK');sendJson(res,500,{ok:false,error:'نقش مدیر در سیستم تعریف نشده است.'});return true;}
+      await client.query('DELETE FROM user_roles WHERE user_id=$1',[existing.rows[0].id]);
+      await client.query('INSERT INTO user_roles(user_id,role_id) VALUES($1,$2)',[existing.rows[0].id,role.rows[0].id]);
+      await client.query('UPDATE users SET is_active=TRUE,updated_at=NOW() WHERE id=$1',[existing.rows[0].id]);
+      await client.query('UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL',[existing.rows[0].id]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+        [admin.id,'staff_role_changed','user',existing.rows[0].id,JSON.stringify({name:existing.rows[0].full_name,phone,role:'admin',reactivated:!existing.rows[0].is_active})]);
+      await client.query('COMMIT');
+      sendJson(res,200,{ok:true,message:'حساب قبلی به مدیر تبدیل و فعال شد.',staffId:existing.rows[0].id,fullName:existing.rows[0].full_name});return true;
+    }catch(e){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('Staff promote:',e.message);sendJson(res,400,{ok:false,error:'تبدیل حساب قبلی انجام نشد.'});return true;}
+    finally{if(client)client.release();}
+  }
   if(req.method==='POST'&&pathName.endsWith('/admin/staff')){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند کاربر جدید بسازد.'});return true;}
     let client;
