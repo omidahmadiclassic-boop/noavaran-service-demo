@@ -360,6 +360,7 @@ async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_customer_accounts_phone ON customer_accounts(phone);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at);
+    UPDATE auth_sessions SET expires_at=LEAST(expires_at,created_at+INTERVAL '24 hours') WHERE revoked_at IS NULL AND expires_at > created_at+INTERVAL '24 hours';
   `);
 
   await pool.query(`
