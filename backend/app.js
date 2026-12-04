@@ -636,7 +636,7 @@ async function handleCustomerAuth(req, res, pathName) {
       );
       await client.query("COMMIT");
       const token = await createCustomerSession(account.rows[0].id);
-      sendJson(res, 201, { ok: true, customer: { fullName, phone }, message: "حساب کاربری ساخته شد." },
+      sendJson(res, 201, { ok: true, customer: { fullName, phone }, sessionToken: token, tokenType: "Bearer", expiresIn: 86400, message: "حساب کاربری ساخته شد." },
         customerSessionHeaders(token));
       return true;
     } catch (err) {
@@ -665,7 +665,7 @@ async function handleCustomerAuth(req, res, pathName) {
         return true;
       }
       const token = await createCustomerSession(result.rows[0].id);
-      sendJson(res, 200, { ok: true, message: "ورود موفق بود.", customer: { fullName: result.rows[0].full_name, phone: result.rows[0].phone } },
+      sendJson(res, 200, { ok: true, message: "ورود موفق بود.", customer: { fullName: result.rows[0].full_name, phone: result.rows[0].phone }, sessionToken: token, tokenType: "Bearer", expiresIn: 86400 },
         customerSessionHeaders(token));
       return true;
     } catch (err) {
@@ -690,7 +690,7 @@ async function handleCustomerAuth(req, res, pathName) {
       await pool.query("UPDATE customer_accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2",[passwordHash,customer.account_id]);
       await pool.query("UPDATE auth_sessions SET revoked_at=NOW() WHERE account_id=$1 AND revoked_at IS NULL",[customer.account_id]);
       const token=await createCustomerSession(customer.account_id);
-      sendJson(res,200,{ok:true,message:"رمز عبور تغییر کرد."},customerSessionHeaders(token));
+      sendJson(res,200,{ok:true,message:"رمز عبور تغییر کرد.",sessionToken:token,tokenType:"Bearer",expiresIn:86400},customerSessionHeaders(token));
       return true;
     } catch(err) {
       console.error("Password change failed:",err.message);
@@ -944,7 +944,7 @@ async function handleAdminRoutes(req,res,pathName) {
       }
       const session=await createAdminSession(q.rows[0].id);
       await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,$2,$3,$4::jsonb)",[q.rows[0].id,"panel_login","user",JSON.stringify({phone})]);
-      sendJson(res,200,{ok:true},{"set-cookie":adminCookie(session)});return true;
+      sendJson(res,200,{ok:true,sessionToken:session,tokenType:"Bearer",expiresIn:43200},{"set-cookie":adminCookie(session)});return true;
     }catch(e){console.error("Admin login:",e.message);sendJson(res,400,{ok:false,error:"ورود مدیریت انجام نشد."});return true;}
   }
 
