@@ -374,7 +374,12 @@ document.getElementById("closeCustomerPortal").addEventListener("click",closeCus
 customerPortal.addEventListener("click",event=>{if(event.target===customerPortal)closeCustomerPortal();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape"&&customerPortal.classList.contains("portal-open"))closeCustomerPortal();});
 
-document.querySelectorAll(".links a").forEach(a=>a.addEventListener("click",()=>document.getElementById("links").classList.remove("open")));
+document.querySelectorAll(".links a").forEach(a=>a.addEventListener("click",()=>{
+  mobileLinks.classList.remove("open");
+  menuButton.setAttribute("aria-expanded","false");
+  menuButton.textContent="☰";
+  menuButton.setAttribute("aria-label",lang==="fa"?"باز کردن منو":"Open menu");
+}));
 const fulfillmentSelect=document.getElementById("fulfillmentType");
 const workshopInfoBox=document.getElementById("workshopInfoBox");
 const workshopInfoText=document.getElementById("workshopInfoText");
