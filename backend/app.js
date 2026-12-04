@@ -421,7 +421,7 @@ async function initializeDatabase() {
 
 
 const loginAttempts = new Map();
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 1;
 
 function normalizeMobile(value) {
   let digits = String(value || "").replace(/\D/g, "");
@@ -507,7 +507,7 @@ async function createCustomerSession(accountId) {
   const token = crypto.randomBytes(32).toString("base64url");
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   await pool.query(
-    "INSERT INTO auth_sessions(account_id, token_hash, expires_at) VALUES($1,$2,NOW()+INTERVAL '30 days')",
+    "INSERT INTO auth_sessions(account_id, token_hash, expires_at) VALUES($1,$2,NOW()+INTERVAL '24 hours')",
     [accountId, tokenHash]
   );
   return token;
