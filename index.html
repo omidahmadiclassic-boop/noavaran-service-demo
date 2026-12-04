@@ -473,7 +473,7 @@ function createJalaliPicker(){
    const value=String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
    const b=el("button",fa(value));b.type="button";b.className="appointment-time"+(selectedTime===value?" selected":"");
    b.disabled=!chosen||(isPast(chosen.y,chosen.m,chosen.d)&&(()=>{const t=new Date();return h<t.getHours()||(h===t.getHours()&&m<=t.getMinutes());})());
-   b.addEventListener("click",()=>{selectedTime=value;hint.textContent="زمان انتخاب شد؛ برای ثبت، تأیید را بزنید.";confirm.disabled=false;paintTimes();});
+   b.addEventListener("click",()=>{selectedTime=value;confirmedValue=null;hint.textContent="زمان انتخاب شد؛ برای ثبت، تأیید را بزنید.";confirm.disabled=false;paintTimes();});
    times.append(b);
   }
  }
@@ -488,7 +488,7 @@ function createJalaliPicker(){
    if(chosen&&chosen.y===view.y&&chosen.m===view.m&&chosen.d===d)b.classList.add("selected");
    const t=today();if(t.y===view.y&&t.m===view.m&&t.d===d)b.classList.add("today");
    b.disabled=isPast(view.y,view.m,d);
-   b.addEventListener("click",()=>{chosen={y:view.y,m:view.m,d};selectedTime="";confirm.disabled=true;hint.textContent="حالا ساعت مراجعه را انتخاب کنید.";paint();paintTimes();});
+   b.addEventListener("click",()=>{chosen={y:view.y,m:view.m,d};selectedTime="";confirmedValue=null;confirm.disabled=true;hint.textContent="حالا ساعت مراجعه را انتخاب کنید.";paint();paintTimes();});
    days.append(b);
   }
   paintTimes();
