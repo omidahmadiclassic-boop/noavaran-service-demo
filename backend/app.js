@@ -977,6 +977,19 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="GET"&&pathName.endsWith("/admin/me")){
     sendJson(res,200,{ok:true,admin:{id:admin.id,fullName:admin.full_name,phone:admin.phone,role:admin.role}});return true;
   }
+  // Technician accounts use their own isolated routes. Keep only the
+  // technician's own password, notifications and assigned-job attachments
+  // available under /admin; all management endpoints stay inaccessible.
+  if(admin.role==="technician"){
+    const allowedTechnicianAdminPath =
+      pathName.endsWith("/admin/password-change") ||
+      pathName.endsWith("/admin/notifications") ||
+      /\/admin\/notifications\/[0-9]+\/read$/.test(pathName) ||
+      /(?:\/api)?\/v1\/admin\/attachments\/[0-9a-f-]{36}$/i.test(pathName);
+    if(!allowedTechnicianAdminPath){
+      sendJson(res,403,{ok:false,error:"این بخش فقط برای مدیران است. از پنل اختصاصی سرویس‌کار استفاده کنید."});return true;
+    }
+  }
   if(req.method==="POST"&&pathName.endsWith("/admin/password-change")){
     try{
       const d=JSON.parse(await readBody(req)||"{}"),currentPassword=String(d.currentPassword||""),newPassword=String(d.newPassword||"");
