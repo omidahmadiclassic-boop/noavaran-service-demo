@@ -30,6 +30,7 @@ class _CustomerHomeState extends State<CustomerHome> {
   bool loading = false, registerMode = false;
   String? error;
   List<dynamic> requests = [], services = [];
+  Map<String, dynamic> workshopInfo = {};
   final name = TextEditingController(), phone = TextEditingController(), password = TextEditingController();
   final city = TextEditingController(), address = TextEditingController(), description = TextEditingController();
   String? selectedService;
@@ -77,9 +78,10 @@ class _CustomerHomeState extends State<CustomerHome> {
   }
 
   Future<void> _loadDashboard() async {
-    final results = await Future.wait([api.get('/customer/requests'), api.get('/services')]);
+    final results = await Future.wait([api.get('/customer/requests'), api.get('/services'), NoavaranApi().get('/workshop-info')]);
     requests = (results[0]['requests'] as List?) ?? [];
     services = (results[1]['services'] as List?) ?? [];
+    workshopInfo = Map<String, dynamic>.from(results[2]['workshop'] ?? {});
     if (services.isNotEmpty && selectedService == null) {
       final s = services.first;
       selectedService = (s['title_fa'] ?? s['title'] ?? s['name'] ?? '').toString();
@@ -160,7 +162,12 @@ class _CustomerHomeState extends State<CustomerHome> {
           DropdownButtonFormField<String>(value: fulfillmentType, decoration: const InputDecoration(labelText: 'نحوه دریافت خدمات'),
             items: const [DropdownMenuItem(value: 'customer_visit', child: Text('مراجعه سرویس‌کار به محل')), DropdownMenuItem(value: 'workshop_dropoff', child: Text('تحویل دستگاه به کارگاه'))],
             onChanged: (v) => setState(() => fulfillmentType = v ?? 'customer_visit')),
-          TextField(controller: address, maxLines: 2, decoration: const InputDecoration(labelText: 'آدرس کامل / آدرس تحویل دستگاه')),
+          if (fulfillmentType == 'workshop_dropoff') Card(color: Theme.of(context).colorScheme.surfaceContainerHighest, child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('اطلاعات تحویل دستگاه به کارگاه', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text('نشانی: ${workshopInfo['address'] ?? 'برای دریافت اطلاعات با مدیریت تماس بگیرید.'}'),
+            Text('ساعت کاری: ${workshopInfo['hours'] ?? 'با هماهنگی مدیریت'}'),
+          ]))),
+          TextField(controller: address, maxLines: 2, decoration: const InputDecoration(labelText: 'آدرس مشتری (در صورت نیاز)')),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(value: selectedService, decoration: const InputDecoration(labelText: 'نوع خدمت'),
             items: services.map((s) { final title = (s['title_fa'] ?? s['title'] ?? s['name'] ?? 'خدمت').toString(); return DropdownMenuItem(value: title, child: Text(title)); }).toList(),
