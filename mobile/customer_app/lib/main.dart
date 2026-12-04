@@ -27,8 +27,9 @@ class _CustomerHomeState extends State<CustomerHome> {
   String? error;
   List<dynamic> requests = [], services = [];
   final name = TextEditingController(), phone = TextEditingController(), password = TextEditingController();
-  final city = TextEditingController(), description = TextEditingController();
+  final city = TextEditingController(), address = TextEditingController(), description = TextEditingController();
   String? selectedService;
+  String fulfillmentType = 'customer_visit';
 
   NoavaranApi get api => NoavaranApi(token: token);
 
@@ -90,8 +91,8 @@ class _CustomerHomeState extends State<CustomerHome> {
     try {
       await api.post('/requests', {
         'name': name.text.trim(), 'phone': phone.text.trim(),
-        'service': selectedService, 'city': city.text.trim(),
-        'description': description.text.trim(), 'fulfillmentType': 'customer_visit',
+        'service': selectedService, 'city': city.text.trim(), 'address': address.text.trim(),
+        'description': description.text.trim(), 'fulfillmentType': fulfillmentType,
       });
       description.clear();
       await _loadDashboard();
@@ -134,6 +135,10 @@ class _CustomerHomeState extends State<CustomerHome> {
           TextField(controller: name, decoration: const InputDecoration(labelText: 'نام مشتری')),
           TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'شماره موبایل')),
           TextField(controller: city, decoration: const InputDecoration(labelText: 'شهر')),
+          DropdownButtonFormField<String>(value: fulfillmentType, decoration: const InputDecoration(labelText: 'نحوه دریافت خدمات'),
+            items: const [DropdownMenuItem(value: 'customer_visit', child: Text('مراجعه سرویس‌کار به محل')), DropdownMenuItem(value: 'workshop_dropoff', child: Text('تحویل دستگاه به کارگاه'))],
+            onChanged: (v) => setState(() => fulfillmentType = v ?? 'customer_visit')),
+          TextField(controller: address, maxLines: 2, decoration: const InputDecoration(labelText: 'آدرس کامل / آدرس تحویل دستگاه')),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(value: selectedService, decoration: const InputDecoration(labelText: 'نوع خدمت'),
             items: services.map((s) { final title = (s['title_fa'] ?? s['title'] ?? s['name'] ?? 'خدمت').toString(); return DropdownMenuItem(value: title, child: Text(title)); }).toList(),
