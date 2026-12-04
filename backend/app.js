@@ -1828,7 +1828,8 @@ const server = http.createServer(async (req, res) => {
           to_regclass('public.technician_availability') IS NOT NULL AS technician_availability,
           to_regclass('public.technician_schedule_responses') IS NOT NULL AS technician_schedule_responses,
           to_regclass('public.technician_job_reports') IS NOT NULL AS technician_job_reports,
-          to_regclass('public.app_settings') IS NOT NULL AS app_settings`
+          to_regclass('public.app_settings') IS NOT NULL AS app_settings,
+          to_regclass('public.staff_password_change_requests') IS NOT NULL AS staff_password_change_requests`
       );
       const checks = schema.rows[0] || {};
       schemaReady = Object.values(checks).every(Boolean);
