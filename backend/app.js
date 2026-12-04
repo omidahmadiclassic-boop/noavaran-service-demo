@@ -96,7 +96,7 @@ function renderSmsTemplate(template,data) {
 async function createStaffNotifications(requestId,title,body,type="new_request") {
   const users=await pool.query(`SELECT DISTINCT u.id FROM users u
     JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-    WHERE u.is_active=TRUE AND r.name IN ('owner','admin','receptionist')`);
+    WHERE u.is_active=TRUE AND r.name IN ('owner','admin')`);
   for(const u of users.rows) await pool.query(
     "INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,$3,$4,$5)",
     [u.id,requestId,type,title,body]
@@ -318,6 +318,55 @@ async function initializeDatabase() {
       error_message TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS technician_specialties (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
+      specialty VARCHAR(180) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(user_id,specialty)
+    );
+    CREATE TABLE IF NOT EXISTS technician_availability (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
+      weekday SMALLINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+      start_time TIME NOT NULL,
+      end_time TIME NOT NULL,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      CHECK (end_time > start_time),
+      UNIQUE(user_id,weekday,start_time,end_time)
+    );
+    CREATE TABLE IF NOT EXISTS technician_schedule_responses (
+      id BIGSERIAL PRIMARY KEY,
+      request_id BIGINT NOT NULL UNIQUE,
+      technician_id BIGINT NOT NULL,
+      response_status VARCHAR(24) NOT NULL DEFAULT 'pending' CHECK (response_status IN ('pending','confirmed','rejected','counter_proposed')),
+      proposed_start TIMESTAMPTZ,
+      proposed_end TIMESTAMPTZ,
+      note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK ((proposed_start IS NULL AND proposed_end IS NULL) OR (proposed_start IS NOT NULL AND proposed_end > proposed_start))
+    );
+    CREATE TABLE IF NOT EXISTS technician_job_reports (
+      id BIGSERIAL PRIMARY KEY,
+      request_id BIGINT NOT NULL UNIQUE,
+      technician_id BIGINT NOT NULL,
+      diagnosis TEXT NOT NULL DEFAULT '',
+      work_done TEXT NOT NULL DEFAULT '',
+      parts_used JSONB NOT NULL DEFAULT '[]'::jsonb,
+      labor_cost NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (labor_cost >= 0),
+      parts_cost NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (parts_cost >= 0),
+      total_cost NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (total_cost >= 0),
+      customer_note TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key VARCHAR(100) PRIMARY KEY,
+      setting_value JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    INSERT INTO app_settings(setting_key,setting_value) VALUES('technician_travel_buffer_minutes','60'::jsonb) ON CONFLICT(setting_key) DO NOTHING;
     CREATE TABLE IF NOT EXISTS audit_logs (
       id BIGSERIAL PRIMARY KEY,
       actor_user_id BIGINT,
@@ -348,6 +397,9 @@ async function initializeDatabase() {
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejected_at TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejected_by BIGINT;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS schedule_rejection_note TEXT;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS fulfillment_type VARCHAR(30) NOT NULL DEFAULT 'customer_visit';
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS workshop_received_at TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS workshop_note TEXT;
     CREATE INDEX IF NOT EXISTS idx_requests_assigned_staff ON service_requests(assigned_to_user_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests(status);
@@ -368,8 +420,7 @@ async function initializeDatabase() {
       ('owner', 'مالک اصلی سیستم'),
       ('admin', 'مدیر سیستم'),
       ('technician', 'تکنسین'),
-      ('viewer', 'فقط مشاهده'),
-      ('receptionist', 'منشی')
+      ('viewer', 'فقط مشاهده')
     ON CONFLICT (name) DO NOTHING;
   `);
   // Seed the initial catalog only when the existing services table is empty
@@ -732,9 +783,97 @@ async function authenticateAdmin(req) {
     JOIN users u ON u.id=a.user_id JOIN user_roles ur ON ur.user_id=u.id
     JOIN roles r ON r.id=ur.role_id
     WHERE a.token_hash=$1 AND a.revoked_at IS NULL AND a.expires_at>NOW()
-    AND u.is_active=TRUE AND r.name IN ('owner','admin','receptionist','technician') LIMIT 1`,[hash]);
+    AND u.is_active=TRUE AND r.name IN ('owner','admin','technician') LIMIT 1`,[hash]);
   return q.rows[0]||null;
 }
+
+async function handleTechnicianRoutes(req,res,pathName) {
+  if(!pathName.includes("/technician/")) return false;
+  if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
+  const staff=await authenticateAdmin(req);
+  if(!staff){sendJson(res,401,{ok:false,error:"برای استفاده از اپ سرویس‌کار وارد شوید."});return true;}
+  if(staff.role!=="technician"){sendJson(res,403,{ok:false,error:"این بخش فقط برای حساب سرویس‌کار است."});return true;}
+  if(req.method==="GET"&&pathName.endsWith("/technician/me")){
+    sendJson(res,200,{ok:true,technician:{id:staff.id,fullName:staff.full_name,phone:staff.phone,role:staff.role}});return true;
+  }
+  if(req.method==="GET"&&(pathName.endsWith("/technician/jobs")||pathName.endsWith("/technician/schedule"))){
+    const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,
+      r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.schedule_note,
+      c.full_name AS customer_name,c.phone AS customer_phone,c.city,c.address,
+      COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
+      COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'mimeType',a.mime_type,'url','/api/v1/admin/attachments/'||a.id))
+        FROM request_attachments a WHERE a.request_id=r.id),'[]'::json) AS attachments,
+      sr.response_status AS appointment_response,sr.proposed_start,sr.proposed_end,sr.note AS technician_response_note
+      FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN services s ON s.id=r.service_id
+      LEFT JOIN technician_schedule_responses sr ON sr.request_id=r.id AND sr.technician_id=$1
+      WHERE r.assigned_to_user_id=$1 AND r.status NOT IN ('cancelled')
+      ORDER BY r.estimated_visit_start NULLS LAST,r.created_at DESC LIMIT 300`,[staff.id]);
+    sendJson(res,200,{ok:true,jobs:q.rows});return true;
+  }
+  const appointment=pathName.match(/\/technician\/jobs\/([0-9]+)\/appointment$/);
+  if(req.method==="POST"&&appointment){
+    const d=JSON.parse(await readBody(req)||"{}"),response=String(d.response||"");
+    const allowed=["confirmed","rejected","counter_proposed"];
+    const start=d.proposedStart?new Date(d.proposedStart):null,end=d.proposedEnd?new Date(d.proposedEnd):null;
+    if(!allowed.includes(response)||(response==="counter_proposed"&&(!start||!end||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start))||String(d.note||"").length>1000){
+      sendJson(res,400,{ok:false,error:"پاسخ یا زمان پیشنهادی معتبر نیست."});return true;
+    }
+    const q=await pool.query("SELECT id,tracking_code,assigned_to_user_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[appointment[1],staff.id]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+    await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
+      response_status=EXCLUDED.response_status,proposed_start=EXCLUDED.proposed_start,proposed_end=EXCLUDED.proposed_end,
+      note=EXCLUDED.note,updated_at=NOW()`,[appointment[1],staff.id,response,start,end,String(d.note||"").slice(0,1000)]);
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) SELECT 'staff',u.id,$1,'technician_schedule_response',$2,$3 FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name IN ('owner','admin')",[appointment[1],"پاسخ سرویس‌کار به زمان مأموریت",response==="confirmed"?"سرویس‌کار زمان پیشنهادی را تأیید کرد.":response==="rejected"?"سرویس‌کار زمان پیشنهادی را نپذیرفت.":"سرویس‌کار زمان دیگری پیشنهاد کرده است."]);
+    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_schedule_response','service_request',$2,$3::jsonb)",[staff.id,appointment[1],JSON.stringify({response,note:d.note||"",proposedStart:start,proposedEnd:end})]);
+    sendJson(res,200,{ok:true,message:"پاسخ شما برای مدیریت ارسال شد."});return true;
+  }
+  const report=pathName.match(/\/technician\/jobs\/([0-9]+)\/report$/);
+  if(req.method==="POST"&&report){
+    const d=JSON.parse(await readBody(req)||"{}"),diagnosis=String(d.diagnosis||"").trim(),workDone=String(d.workDone||"").trim();
+    const parts=Array.isArray(d.partsUsed)?d.partsUsed.slice(0,100):[];
+    const labor=Number(d.laborCost||0),partsCost=Number(d.partsCost||0),total=Number(d.totalCost??(labor+partsCost));
+    if(diagnosis.length>5000||workDone.length>5000||String(d.customerNote||"").length>1000||
+      ![labor,partsCost,total].every(x=>Number.isFinite(x)&&x>=0)||Math.abs(total-(labor+partsCost))>0.01||
+      parts.some(x=>!x||typeof x!=="object"||String(x.name||"").length>200||!Number.isFinite(Number(x.quantity||0))||Number(x.quantity||0)<0)){
+      sendJson(res,400,{ok:false,error:"گزارش تعمیر یا مبالغ واردشده معتبر نیست."});return true;
+    }
+    const own=await pool.query("SELECT id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[report[1],staff.id]);
+    if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+    await pool.query(`INSERT INTO technician_job_reports(request_id,technician_id,diagnosis,work_done,parts_used,labor_cost,parts_cost,total_cost,customer_note,updated_at)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,NOW()) ON CONFLICT(request_id) DO UPDATE SET
+      technician_id=EXCLUDED.technician_id,diagnosis=EXCLUDED.diagnosis,work_done=EXCLUDED.work_done,parts_used=EXCLUDED.parts_used,
+      labor_cost=EXCLUDED.labor_cost,parts_cost=EXCLUDED.parts_cost,total_cost=EXCLUDED.total_cost,customer_note=EXCLUDED.customer_note,updated_at=NOW()`,
+      [report[1],staff.id,diagnosis,workDone,JSON.stringify(parts),labor,partsCost,total,String(d.customerNote||"").slice(0,1000)]);
+    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_report_saved','service_request',$2,$3::jsonb)",[staff.id,report[1],JSON.stringify({laborCost:labor,partsCost,totalCost:total})]);
+    sendJson(res,200,{ok:true,message:"گزارش تعمیر ذخیره شد."});return true;
+  }
+  const status=pathName.match(/\/technician\/jobs\/([0-9]+)\/status$/);
+  if(req.method==="POST"&&status){
+    const d=JSON.parse(await readBody(req)||"{}"),next=String(d.status||"");
+    if(!["in_progress","completed"].includes(next)){sendJson(res,400,{ok:false,error:"وضعیت مجاز نیست."});return true;}
+    const own=await pool.query("SELECT id,status,tracking_code,customer_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[status[1],staff.id]);
+    if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+    if(next==="completed"){
+      const reportRow=await pool.query("SELECT id FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[status[1],staff.id]);
+      if(!reportRow.rowCount){sendJson(res,409,{ok:false,error:"ابتدا گزارش تعمیر و هزینه‌ها را ثبت کنید."});return true;}
+    }
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[status[1],next]);
+      await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
+        [status[1],own.rows[0].status,next,staff.id,String(d.note||"به‌روزرسانی از اپ سرویس‌کار").slice(0,1000)]);
+      await client.query("COMMIT");
+    }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+    const title=next==="completed"?"تعمیر انجام شد":"تعمیر شروع شد";
+    await createCustomerNotification(own.rows[0].customer_id,Number(status[1]),title,next==="completed"?"سرویس‌کار پایان کار را ثبت کرد.":"سرویس‌کار کار را آغاز کرد.","technician_status");
+    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_status_changed','service_request',$2,$3::jsonb)",[staff.id,status[1],JSON.stringify({status:next})]);
+    sendJson(res,200,{ok:true,message:"وضعیت مأموریت به‌روزرسانی شد."});return true;
+  }
+  sendJson(res,404,{ok:false,error:"مسیر اپ سرویس‌کار پیدا نشد."});return true;
+}
+
 async function handleAdminRoutes(req,res,pathName) {
   if(!pathName.includes("/admin/"))return false;
   if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
@@ -799,7 +938,7 @@ async function handleAdminRoutes(req,res,pathName) {
       const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
       const q=await pool.query(`SELECT u.id,u.password_hash FROM users u JOIN user_roles ur ON ur.user_id=u.id
         JOIN roles r ON r.id=ur.role_id WHERE u.phone=$1 AND u.is_active=TRUE
-        AND r.name IN ('owner','admin','receptionist','technician') LIMIT 1`,[phone]);
+        AND r.name IN ('owner','admin','technician') LIMIT 1`,[phone]);
       if(!q.rowCount||!(await verifyPassword(String(d.password||""),q.rows[0].password_hash))){
         sendJson(res,401,{ok:false,error:"شماره موبایل یا رمز مدیریت اشتباه است."});return true;
       }
@@ -879,19 +1018,19 @@ async function handleAdminRoutes(req,res,pathName) {
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
       LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN users au ON au.id=r.assigned_to_user_id
-      WHERE ($1 IN ('owner','admin','receptionist') OR r.assigned_to_user_id=$2)
+      WHERE ($1 IN ('owner','admin') OR r.assigned_to_user_id=$2)
       ORDER BY r.created_at DESC LIMIT 500`,[admin.role,admin.id]);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
   }
   const isOwner=admin.role==='owner';
-  const canSchedule=['owner','admin','receptionist'].includes(admin.role);
-  const canAssign=['owner','admin','receptionist'].includes(admin.role);
+  const canSchedule=['owner','admin'].includes(admin.role);
+  const canAssign=['owner','admin'].includes(admin.role);
   async function audit(action,entityType,entityId,details={}) {
     await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5::jsonb)",[admin.id,action,entityType,entityId||null,JSON.stringify(details)]);
   }
   if(req.method==='GET'&&pathName.endsWith('/admin/staff')){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی به مدیریت کاربران دسترسی دارد.'});return true;}
-    const q=await pool.query("SELECT u.id,u.full_name,u.phone,u.is_active,u.created_at,r.name AS role FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('receptionist','technician') ORDER BY u.created_at DESC");
+    const q=await pool.query("SELECT u.id,u.full_name,u.phone,u.is_active,u.created_at,r.name AS role FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.name IN ('admin','technician') ORDER BY u.created_at DESC");
     sendJson(res,200,{ok:true,staff:q.rows});return true;
   }
   if(req.method==='POST'&&pathName.endsWith('/admin/staff')){
@@ -899,7 +1038,7 @@ async function handleAdminRoutes(req,res,pathName) {
     let client;
     try{
       const d=JSON.parse(await readBody(req)||'{}'),name=String(d.fullName||'').trim(),phone=normalizeMobile(d.phone),password=String(d.password||''),role=String(d.role||'');
-      if(name.length<2||name.length>150||!/^09[0-9]{9}$/.test(phone)||password.length<12||password.length>128||!['receptionist','technician'].includes(role)){sendJson(res,400,{ok:false,error:'اطلاعات کاربر معتبر نیست.'});return true;}
+      if(name.length<2||name.length>150||!/^09[0-9]{9}$/.test(phone)||password.length<12||password.length>128||!['admin','technician'].includes(role)){sendJson(res,400,{ok:false,error:'اطلاعات کاربر معتبر نیست.'});return true;}
       client=await pool.connect();await client.query('BEGIN');
       const exists=await client.query('SELECT id FROM users WHERE phone=$1 FOR UPDATE',[phone]);
       if(exists.rowCount){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'این شماره قبلاً ثبت شده است.'});return true;}
@@ -914,7 +1053,7 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="POST"&&staffDeleteMatch){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند کاربر را حذف کند.'});return true;}
     const id=Number(staffDeleteMatch[1]);
-    const q=await pool.query("UPDATE users u SET is_active=FALSE,updated_at=NOW() WHERE u.id=$1 AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name IN ('receptionist','technician')) RETURNING id,full_name",[id]);
+    const q=await pool.query("UPDATE users u SET is_active=FALSE,updated_at=NOW() WHERE u.id=$1 AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name IN ('admin','technician')) RETURNING id,full_name",[id]);
     if(q.rowCount){await pool.query('UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL',[id]);await audit('staff_deactivated','user',id,{name:q.rows[0].full_name});}
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
   }
@@ -994,7 +1133,7 @@ async function handleAdminRoutes(req,res,pathName) {
   const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
   if(req.method==="POST"&&statusMatch){
     const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
-    if(admin.role==='receptionist'&&!['pending','cancelled'].includes(d.status)){sendJson(res,403,{ok:false,error:'برای تأیید زمان از گزینه تأیید زمان استفاده کنید؛ منشی فقط می‌تواند درخواست را لغو کند.'});return true;}
+    
     if(admin.role==='technician'&&!['in_progress','completed'].includes(d.status)){sendJson(res,403,{ok:false,error:'سرویس‌کار فقط می‌تواند وضعیت کار ارجاع‌شده را تغییر دهد.'});return true;}
     if(!allowed.includes(d.status)){sendJson(res,400,{ok:false,error:"وضعیت معتبر نیست."});return true;}
     const client=await pool.connect();
@@ -1379,7 +1518,7 @@ async function createRequest(req, res) {
     try {
       await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
       const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-        WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin','receptionist')`);
+        WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin')`);
       for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
     } catch(notificationError) { console.error("Staff notification creation failed:",notificationError.message); }
     sendTemplatedSms(phone,"received",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
@@ -1513,6 +1652,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (await handleTechnicianRoutes(req,res,pathName)) return;
     if (await handleAdminRoutes(req, res, pathName)) return;
     if (await handleCustomerAuth(req, res, pathName)) return;
   } catch (err) {
