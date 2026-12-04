@@ -1082,6 +1082,42 @@ async function handleAdminRoutes(req,res,pathName) {
     }catch(e){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('Staff promote:',e.message);sendJson(res,400,{ok:false,error:'تبدیل حساب قبلی انجام نشد.'});return true;}
     finally{if(client)client.release();}
   }
+  if(req.method==='POST'&&pathName.endsWith('/admin/ownership/transfer')){
+    if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی فعلی می‌تواند انتقال مالکیت را انجام دهد.'});return true;}
+    if(!checkRateLimit(req,'owner-transfer',3,15*60*1000)){sendJson(res,429,{ok:false,error:'تعداد تلاش‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.'});return true;}
+    let client;
+    try{
+      const d=JSON.parse(await readBody(req)||'{}');
+      const phone=normalizeMobile(d.phone),currentPassword=String(d.currentPassword||''),confirmationCode=String(d.confirmationCode||'');
+      const expectedCode='enteghalmalek';
+      const codeOk=confirmationCode.length===expectedCode.length&&crypto.timingSafeEqual(Buffer.from(confirmationCode),Buffer.from(expectedCode));
+      if(!/^09[0-9]{9}$/.test(phone)||currentPassword.length<1||!codeOk){
+        sendJson(res,400,{ok:false,error:'شماره، رمز فعلی یا عبارت تأیید انتقال مالکیت معتبر نیست.'});return true;
+      }
+      const current=await pool.query('SELECT password_hash FROM users WHERE id=$1 AND is_active=TRUE',[admin.id]);
+      if(!current.rowCount||!(await verifyPassword(currentPassword,current.rows[0].password_hash))){
+        sendJson(res,401,{ok:false,error:'رمز فعلی مدیر اصلی صحیح نیست.'});return true;
+      }
+      client=await pool.connect();await client.query('BEGIN');
+      const target=await client.query(`SELECT u.id,u.full_name,u.phone FROM users u
+        JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+        WHERE u.phone=$1 AND u.is_active=TRUE AND r.name='admin' FOR UPDATE OF u`,[phone]);
+      if(!target.rowCount||Number(target.rows[0].id)===Number(admin.id)){
+        await client.query('ROLLBACK');sendJson(res,404,{ok:false,error:'حساب مدیر فعال با این شماره پیدا نشد یا شماره متعلق به خودتان است.'});return true;
+      }
+      const roles=await client.query("SELECT id,name FROM roles WHERE name IN ('owner','admin')");
+      const roleIds=Object.fromEntries(roles.rows.map(x=>[x.name,x.id]));
+      if(!roleIds.owner||!roleIds.admin){await client.query('ROLLBACK');sendJson(res,500,{ok:false,error:'نقش‌های مالک و مدیر در سیستم تعریف نشده‌اند.'});return true;}
+      await client.query('DELETE FROM user_roles WHERE user_id IN ($1,$2)',[admin.id,target.rows[0].id]);
+      await client.query('INSERT INTO user_roles(user_id,role_id) VALUES($1,$2),($3,$4)',[target.rows[0].id,roleIds.owner,admin.id,roleIds.admin]);
+      await client.query('UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id IN ($1,$2) AND revoked_at IS NULL',[admin.id,target.rows[0].id]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+        [admin.id,'ownership_transferred','user',target.rows[0].id,JSON.stringify({previousOwnerId:admin.id,newOwnerId:target.rows[0].id,newOwnerName:target.rows[0].full_name,newOwnerPhone:target.rows[0].phone,confirmationCodeUsed:true})]);
+      await client.query('COMMIT');
+      sendJson(res,200,{ok:true,message:'انتقال مالکیت انجام شد. مالک قبلی به نقش مدیر تغییر کرد؛ هر دو نفر باید دوباره وارد پنل شوند.'});return true;
+    }catch(e){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('Ownership transfer:',e.message);sendJson(res,400,{ok:false,error:'انتقال مالکیت انجام نشد.'});return true;}
+    finally{if(client)client.release();}
+  }
   if(req.method==='POST'&&pathName.endsWith('/admin/staff')){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی می‌تواند کاربر جدید بسازد.'});return true;}
     let client;
