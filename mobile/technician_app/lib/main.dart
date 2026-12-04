@@ -71,6 +71,29 @@ class _TechnicianHomeState extends State<TechnicianHome> {
     if (mounted) setState(() { loading = false; });
   }
 
+  Future<void> _proposeTime(Map<String, dynamic> job) async {
+    final now = DateTime.now();
+    final date = await showDatePicker(context: context, initialDate: now.add(const Duration(days: 1)),
+      firstDate: now, lastDate: now.add(const Duration(days: 180)));
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 10, minute: 0));
+    if (time == null || !mounted) return;
+    final start = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    final end = start.add(const Duration(hours: 2));
+    setState(() { loading = true; error = null; });
+    try {
+      await api.post('/technician/jobs/${job['id']}/appointment', {
+        'response': 'counter_proposed',
+        'proposedStart': start.toUtc().toIso8601String(),
+        'proposedEnd': end.toUtc().toIso8601String(),
+        'note': 'زمان جایگزین پیشنهادی سرویس‌کار',
+      });
+      await _loadJobs();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('زمان جایگزین برای مدیریت ارسال شد.')));
+    } catch (e) { error = e.toString().replaceFirst('Exception: ', ''); }
+    if (mounted) setState(() { loading = false; });
+  }
+
   Future<void> _changeStatus(Map<String, dynamic> job, String status) async {
     setState(() { loading = true; error = null; });
     try {
@@ -161,6 +184,7 @@ class _TechnicianHomeState extends State<TechnicianHome> {
             if (job['fulfillment_type'] != 'workshop_dropoff' && response == 'pending') Wrap(spacing: 8, children: [
               FilledButton(onPressed: loading ? null : () => _appointment(job, 'confirmed'), child: const Text('تأیید زمان')),
               OutlinedButton(onPressed: loading ? null : () => _appointment(job, 'rejected'), child: const Text('عدم امکان حضور')),
+              OutlinedButton(onPressed: loading ? null : () => _proposeTime(job), child: const Text('پیشنهاد زمان دیگر')),
             ]),
             if (response == 'counter_proposed') const Text('زمان جایگزین شما برای بررسی مدیریت ارسال شده است.'),
             Wrap(spacing: 8, runSpacing: 8, children: [
