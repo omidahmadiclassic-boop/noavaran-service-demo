@@ -41,6 +41,7 @@ publish_file() {
 
 publish_file "$REPO_DIR/index.html" "$WEB_DIR/index.html"
 publish_file "$REPO_DIR/admin.html" "$WEB_DIR/admin.html"
+publish_file "$REPO_DIR/technician.html" "$WEB_DIR/technician.html"
 if [[ -f "$REPO_DIR/.nojekyll" ]]; then
   publish_file "$REPO_DIR/.nojekyll" "$WEB_DIR/.nojekyll"
 fi
