@@ -377,6 +377,17 @@ async function initializeDatabase() {
       details JSONB,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS staff_password_change_requests (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL REFERENCES users(id),
+      requested_password_hash TEXT NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+      reviewed_by BIGINT REFERENCES users(id),
+      reviewed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_staff_password_requests_pending ON staff_password_change_requests(status,created_at DESC);
+
     CREATE TABLE IF NOT EXISTS request_attachments (
       id UUID PRIMARY KEY,
       request_id BIGINT NOT NULL,
@@ -965,6 +976,59 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="GET"&&pathName.endsWith("/admin/me")){
     sendJson(res,200,{ok:true,admin:{id:admin.id,fullName:admin.full_name,phone:admin.phone,role:admin.role}});return true;
   }
+  if(req.method==="POST"&&pathName.endsWith("/admin/password-change")){
+    try{
+      const d=JSON.parse(await readBody(req)||"{}"),currentPassword=String(d.currentPassword||""),newPassword=String(d.newPassword||"");
+      if(newPassword.length<8||newPassword.length>128){sendJson(res,400,{ok:false,error:"رمز جدید باید بین ۸ تا ۱۲۸ کاراکتر باشد."});return true;}
+      const current=await pool.query("SELECT password_hash FROM users WHERE id=$1 AND is_active=TRUE",[admin.id]);
+      if(!current.rowCount||!(await verifyPassword(currentPassword,current.rows[0].password_hash))){sendJson(res,401,{ok:false,error:"رمز فعلی صحیح نیست."});return true;}
+      const newHash=await hashPassword(newPassword);
+      if(admin.role==="owner"){
+        await pool.query("UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2",[newHash,admin.id]);
+        await pool.query("UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL",[admin.id]);
+        await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,'owner_password_changed','user',$2::jsonb)",[admin.id,JSON.stringify({direct:true})]);
+        sendJson(res,200,{ok:true,message:"رمز مدیر اصلی تغییر کرد. برای امنیت، دوباره وارد شوید."},{"set-cookie":adminCookie("",0)});return true;
+      }
+      const pending=await pool.query("SELECT id FROM staff_password_change_requests WHERE user_id=$1 AND status='pending' LIMIT 1",[admin.id]);
+      if(pending.rowCount){sendJson(res,409,{ok:false,error:"یک درخواست تغییر رمز در انتظار تأیید مالک است."});return true;}
+      const created=await pool.query("INSERT INTO staff_password_change_requests(user_id,requested_password_hash) VALUES($1,$2) RETURNING id",[admin.id,newHash]);
+      const owners=await pool.query("SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name='owner'");
+      for(const owner of owners.rows) await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,notification_type,title,body) VALUES('staff',$1,'password_change_request','درخواست تغییر رمز کاربر', $2)",[owner.id,admin.full_name+" درخواست تغییر رمز ورود داده است."]);
+      await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'staff_password_change_requested','user',$2,$3::jsonb)",[admin.id,admin.id,JSON.stringify({requestId:created.rows[0].id,role:admin.role})]);
+      sendJson(res,200,{ok:true,message:"درخواست تغییر رمز برای تأیید مدیر اصلی ارسال شد."});return true;
+    }catch(e){console.error("Staff password request:",e.message);sendJson(res,400,{ok:false,error:"ثبت درخواست تغییر رمز انجام نشد."});return true;}
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/password-change-requests")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند درخواست‌های تغییر رمز را بررسی کند."});return true;}
+    const q=await pool.query(`SELECT p.id,p.status,p.created_at,u.full_name,u.phone,r.name AS role
+      FROM staff_password_change_requests p JOIN users u ON u.id=p.user_id
+      JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+      WHERE p.status='pending' ORDER BY p.created_at ASC`);
+    sendJson(res,200,{ok:true,requests:q.rows});return true;
+  }
+  const passwordReview=pathName.match(/\\/admin\\/password-change-requests\\/([0-9]+)\\/review$/);
+  if(req.method==="POST"&&passwordReview){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند درخواست تغییر رمز را تأیید یا رد کند."});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),decision=String(d.decision||"");
+    if(!["approve","reject"].includes(decision)){sendJson(res,400,{ok:false,error:"تصمیم معتبر نیست."});return true;}
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      const reqRow=await client.query("SELECT id,user_id,requested_password_hash,status FROM staff_password_change_requests WHERE id=$1 FOR UPDATE",[passwordReview[1]]);
+      if(!reqRow.rowCount||reqRow.rows[0].status!=="pending"){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"درخواست در انتظار بررسی پیدا نشد."});return true;}
+      const target=reqRow.rows[0];
+      if(decision==="approve"){
+        await client.query("UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2",[target.requested_password_hash,target.user_id]);
+        await client.query("UPDATE admin_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL",[target.user_id]);
+      }
+      await client.query("UPDATE staff_password_change_requests SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",[decision==="approve"?"approved":"rejected",admin.id,target.id]);
+      await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'user',$3,$4::jsonb)",[admin.id,decision==="approve"?"staff_password_change_approved":"staff_password_change_rejected",target.user_id,JSON.stringify({requestId:target.id})]);
+      await client.query("COMMIT");
+      sendJson(res,200,{ok:true,message:decision==="approve"?"رمز جدید اعمال شد و نشست‌های قبلی کاربر باطل شدند.":"درخواست تغییر رمز رد شد."});return true;
+    }catch(e){try{await client.query("ROLLBACK")}catch{}console.error("Password request review:",e.message);sendJson(res,400,{ok:false,error:"بررسی درخواست انجام نشد."});return true;}
+    finally{client.release();}
+  }
+
   if(req.method==="GET"&&pathName.endsWith("/admin/notifications")){
     const q=await pool.query("SELECT id,request_id,notification_type,title,body,created_at,read_at FROM notifications WHERE recipient_type='staff' AND recipient_user_id=$1 ORDER BY created_at DESC LIMIT 100",[admin.id]);
     sendJson(res,200,{ok:true,notifications:q.rows,unreadCount:q.rows.filter(x=>!x.read_at).length});return true;
