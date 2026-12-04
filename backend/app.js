@@ -367,6 +367,7 @@ async function initializeDatabase() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     INSERT INTO app_settings(setting_key,setting_value) VALUES('technician_travel_buffer_minutes','60'::jsonb) ON CONFLICT(setting_key) DO NOTHING;
+    INSERT INTO app_settings(setting_key,setting_value) VALUES('workshop_address','""'::jsonb),('workshop_hours','""'::jsonb) ON CONFLICT(setting_key) DO NOTHING;
     CREATE TABLE IF NOT EXISTS audit_logs (
       id BIGSERIAL PRIMARY KEY,
       actor_user_id BIGINT,
@@ -966,6 +967,21 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="POST"&&staffNotificationRead){
     const q=await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND recipient_type='staff' AND recipient_user_id=$2 RETURNING id",[staffNotificationRead[1],admin.id]);
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/workshop-settings")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را تغییر دهد."});return true;}
+    const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours')");
+    const values=Object.fromEntries(q.rows.map(x=>[x.setting_key,x.setting_value]));
+    sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??""}});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/workshop-settings")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را تغییر دهد."});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),address=String(d.address||"").trim(),hours=String(d.hours||"").trim();
+    if(address.length>1000||hours.length>500){sendJson(res,400,{ok:false,error:"اطلاعات کارگاه بیش از حد طولانی است."});return true;}
+    await pool.query("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES('workshop_address',$1::jsonb,NOW()),('workshop_hours',$2::jsonb,NOW()) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=NOW()",
+      [JSON.stringify(address),JSON.stringify(hours)]);
+    await audit("workshop_settings_updated","app_settings",null,{address,hours});
+    sendJson(res,200,{ok:true,message:"اطلاعات کارگاه ذخیره شد."});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/sms-settings")){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را ببیند."});return true;}
@@ -1689,6 +1705,13 @@ const server = http.createServer(async (req, res) => {
     return fs.createReadStream(filePath).pipe(res);
   }
 
+  if(req.method==="GET"&&pathName.endsWith("/v1/workshop-info")){
+    try{
+      const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours')");
+      const values=Object.fromEntries(q.rows.map(x=>[x.setting_key,x.setting_value]));
+      return sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??""}});
+    }catch(err){return sendJson(res,500,{ok:false,error:"اطلاعات کارگاه در دسترس نیست."});}
+  }
   if (req.method==="GET" && pathName.endsWith("/v1/services")) {
     try {
       const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
