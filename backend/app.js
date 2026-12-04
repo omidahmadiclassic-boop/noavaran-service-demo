@@ -1171,8 +1171,8 @@ async function handleAdminRoutes(req,res,pathName) {
     try{
       const d=JSON.parse(await readBody(req)||'{}');
       const phone=normalizeMobile(d.phone),currentPassword=String(d.currentPassword||''),confirmationCode=String(d.confirmationCode||'');
-      const expectedCode='enteghalmalek';
-      const codeOk=confirmationCode.length===expectedCode.length&&crypto.timingSafeEqual(Buffer.from(confirmationCode),Buffer.from(expectedCode));
+      const expectedCode=String(process.env.OWNER_TRANSFER_CODE||"");
+      const codeOk=expectedCode.length>=24&&confirmationCode.length===expectedCode.length&&crypto.timingSafeEqual(Buffer.from(confirmationCode),Buffer.from(expectedCode));
       if(!/^09[0-9]{9}$/.test(phone)||currentPassword.length<1||!codeOk){
         sendJson(res,400,{ok:false,error:'شماره، رمز فعلی یا عبارت تأیید انتقال مالکیت معتبر نیست.'});return true;
       }
