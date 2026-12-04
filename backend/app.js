@@ -740,7 +740,7 @@ async function handleCustomerAuth(req, res, pathName) {
       return true;
     }
     const result = await pool.query(
-      `SELECT r.id, r.tracking_code, r.status, r.description, r.created_at,
+      `SELECT r.id, r.tracking_code, r.status, r.description, r.created_at, r.fulfillment_type,
               r.estimated_visit_start, r.estimated_visit_end, r.estimated_duration,
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
