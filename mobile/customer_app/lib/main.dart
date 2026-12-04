@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+import 'package:mime/mime.dart';
 import 'package:noavaran_shared/noavaran_shared.dart';
 
 void main() => runApp(const NoavaranCustomerApp());
@@ -30,6 +34,7 @@ class _CustomerHomeState extends State<CustomerHome> {
   final city = TextEditingController(), address = TextEditingController(), description = TextEditingController();
   String? selectedService;
   String fulfillmentType = 'customer_visit';
+  List<PlatformFile> selectedFiles = [];
 
   NoavaranApi get api => NoavaranApi(token: token);
 
@@ -85,16 +90,33 @@ class _CustomerHomeState extends State<CustomerHome> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _pickFiles() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowMultiple: true, withData: true,
+      allowedExtensions: ['jpg','jpeg','png','webp','mp4','mov','webm','mp3','m4a','ogg','wav']);
+    if (result == null) return;
+    final files = result.files.take(5).where((f) => f.bytes != null && f.size <= 25 * 1024 * 1024).toList();
+    setState(() => selectedFiles = files);
+    if (result.files.length > 5 || files.length != result.files.length) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('حداکثر ۵ فایل و حجم هر فایل حداکثر ۲۵ مگابایت است.')));
+    }
+  }
+
   Future<void> _submitRequest() async {
     if (selectedService == null || selectedService!.isEmpty) return;
     setState(() { loading = true; error = null; });
     try {
-      await api.post('/requests', {
+      final fields = <String, String>{
         'name': name.text.trim(), 'phone': phone.text.trim(),
-        'service': selectedService, 'city': city.text.trim(), 'address': address.text.trim(),
+        'service': selectedService!, 'city': city.text.trim(), 'address': address.text.trim(),
         'description': description.text.trim(), 'fulfillmentType': fulfillmentType,
-      });
+      };
+      final uploads = selectedFiles.map((file) {
+        final type = lookupMimeType(file.name) ?? 'application/octet-stream';
+        return http.MultipartFile.fromBytes('attachments', file.bytes!, filename: file.name, contentType: MediaType.parse(type));
+      }).toList();
+      await api.postMultipart('/requests', fields, uploads);
       description.clear();
+      selectedFiles.clear();
       await _loadDashboard();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('درخواست شما ثبت شد.')));
     } catch (e) { error = e.toString().replaceFirst('Exception: ', ''); }
@@ -144,6 +166,8 @@ class _CustomerHomeState extends State<CustomerHome> {
             items: services.map((s) { final title = (s['title_fa'] ?? s['title'] ?? s['name'] ?? 'خدمت').toString(); return DropdownMenuItem(value: title, child: Text(title)); }).toList(),
             onChanged: (v) => setState(() => selectedService = v)),
           TextField(controller: description, maxLines: 3, decoration: const InputDecoration(labelText: 'شرح مشکل')),
+          OutlinedButton.icon(onPressed: loading ? null : _pickFiles, icon: const Icon(Icons.attach_file), label: const Text('افزودن عکس، فیلم یا فایل صوتی')),
+          if (selectedFiles.isNotEmpty) Wrap(spacing: 6, children: selectedFiles.map((f) => Chip(label: Text(f.name, overflow: TextOverflow.ellipsis), onDeleted: () => setState(() => selectedFiles.remove(f)))).toList()),
           const SizedBox(height: 12),
           FilledButton.icon(onPressed: loading ? null : _submitRequest, icon: const Icon(Icons.send), label: const Text('ثبت درخواست')),
           if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
