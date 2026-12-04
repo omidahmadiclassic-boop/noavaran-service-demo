@@ -936,20 +936,23 @@ async function handleAdminRoutes(req,res,pathName) {
     }catch(e){console.error("Admin recovery:",e.message);sendJson(res,400,{ok:false,error:"بازیابی انجام نشد."});return true;}
   }
 
-  if(req.method==="POST"&&pathName.endsWith("/admin/login")){
-    if(!checkRateLimit(req,"admin-login",6,15*60*1000)){sendJson(res,429,{ok:false,error:"تلاش‌های ورود مدیریت بیش از حد مجاز است."});return true;}
+  if(req.method==="POST"&&(pathName.endsWith("/admin/login")||pathName.endsWith("/admin/manager-login")||pathName.endsWith("/admin/technician-login"))){
+    const technicianLogin=pathName.endsWith("/admin/technician-login");
+    const rateKey=technicianLogin?"technician-login":"manager-login";
+    if(!checkRateLimit(req,rateKey,6,15*60*1000)){sendJson(res,429,{ok:false,error:"تعداد تلاش‌های ورود بیش از حد مجاز است."});return true;}
     try{
       const d=JSON.parse(await readBody(req)||"{}"),phone=normalizeMobile(d.phone);
-      const q=await pool.query(`SELECT u.id,u.password_hash FROM users u JOIN user_roles ur ON ur.user_id=u.id
+      const allowedRoles=technicianLogin?["technician"]:["owner","admin"];
+      const q=await pool.query(`SELECT u.id,u.password_hash,r.name AS role FROM users u JOIN user_roles ur ON ur.user_id=u.id
         JOIN roles r ON r.id=ur.role_id WHERE u.phone=$1 AND u.is_active=TRUE
-        AND r.name IN ('owner','admin','technician') LIMIT 1`,[phone]);
+        AND r.name=ANY($2::text[]) LIMIT 1`,[phone,allowedRoles]);
       if(!q.rowCount||!(await verifyPassword(String(d.password||""),q.rows[0].password_hash))){
-        sendJson(res,401,{ok:false,error:"شماره موبایل یا رمز مدیریت اشتباه است."});return true;
+        sendJson(res,401,{ok:false,error:technicianLogin?"شماره موبایل یا رمز سرویس‌کار اشتباه است.":"این حساب مجاز به ورود مدیران نیست یا اطلاعات ورود اشتباه است."});return true;
       }
       const session=await createAdminSession(q.rows[0].id);
-      await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,$2,$3,$4::jsonb)",[q.rows[0].id,"panel_login","user",JSON.stringify({phone})]);
+      await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,$2,$3,$4::jsonb)",[q.rows[0].id,technicianLogin?"technician_panel_login":"manager_panel_login","user",JSON.stringify({phone,role:q.rows[0].role})]);
       sendJson(res,200,{ok:true,sessionToken:session,tokenType:"Bearer",expiresIn:43200},{"set-cookie":adminCookie(session)});return true;
-    }catch(e){console.error("Admin login:",e.message);sendJson(res,400,{ok:false,error:"ورود مدیریت انجام نشد."});return true;}
+    }catch(e){console.error("Staff login:",e.message);sendJson(res,400,{ok:false,error:"ورود انجام نشد."});return true;}
   }
 
   if(req.method==="POST"&&pathName.endsWith("/admin/logout")){
