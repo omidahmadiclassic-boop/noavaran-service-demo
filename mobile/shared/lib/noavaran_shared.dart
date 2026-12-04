@@ -24,6 +24,19 @@ class NoavaranApi {
     return _decode(response);
   }
 
+  Future<Map<String, dynamic>> postMultipart(
+    String path, Map<String, String> fields, List<http.MultipartFile> files,
+  ) async {
+    final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
+    request.headers['Accept'] = 'application/json';
+    if (token != null && token!.isNotEmpty) request.headers['Authorization'] = 'Bearer $token';
+    request.fields.addAll(fields);
+    request.files.addAll(files);
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    return _decode(response);
+  }
+
   Map<String, dynamic> _decode(http.Response response) {
     Map<String, dynamic> data = {};
     try {
