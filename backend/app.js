@@ -1028,6 +1028,9 @@ async function handleAdminRoutes(req,res,pathName) {
       r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
       tsr.response_status AS technician_schedule_response,tsr.proposed_start AS technician_proposed_start,tsr.proposed_end AS technician_proposed_end,tsr.note AS technician_schedule_note,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
+      tj.diagnosis AS technician_diagnosis,tj.work_done AS technician_work_done,tj.parts_used AS technician_parts_used,
+      tj.labor_cost AS technician_labor_cost,tj.parts_cost AS technician_parts_cost,tj.total_cost AS technician_total_cost,
+      tj.customer_note AS technician_customer_note,tj.updated_at AS technician_report_updated_at,
       c.full_name,c.phone,c.city,c.address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
       COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'url','/api/v1/admin/attachments/'||a.id))
@@ -1036,6 +1039,7 @@ async function handleAdminRoutes(req,res,pathName) {
       LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN users au ON au.id=r.assigned_to_user_id
       LEFT JOIN technician_schedule_responses tsr ON tsr.request_id=r.id AND tsr.technician_id=r.assigned_to_user_id
+      LEFT JOIN technician_job_reports tj ON tj.request_id=r.id
       WHERE ($1 IN ('owner','admin') OR r.assigned_to_user_id=$2)
       ORDER BY r.created_at DESC LIMIT 500`,[admin.role,admin.id]);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
