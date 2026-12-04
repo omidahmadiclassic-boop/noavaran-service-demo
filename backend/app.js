@@ -1147,7 +1147,7 @@ async function handleAdminRoutes(req,res,pathName) {
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
       LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN users au ON au.id=r.assigned_to_user_id
-      LEFT JOIN technician_schedule_responses tsr ON tsr.request_id=r.id AND tsr.technician_id=r.assigned_to_user_id
+      LEFT JOIN technician_schedule_responses tsr ON tsr.request_id=r.id
       LEFT JOIN technician_job_reports tj ON tj.request_id=r.id
       WHERE ($1 IN ('owner','admin') OR r.assigned_to_user_id=$2)
       ORDER BY r.created_at DESC LIMIT 500`,[admin.role,admin.id]);
