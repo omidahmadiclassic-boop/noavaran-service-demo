@@ -402,6 +402,8 @@ async function initializeDatabase() {
     ALTER TABLE services ADD COLUMN IF NOT EXISTS availability_status VARCHAR(24) NOT NULL DEFAULT 'active';
     UPDATE services SET availability_status=CASE WHEN COALESCE(is_active,TRUE)=FALSE THEN 'unavailable' ELSE COALESCE(NULLIF(availability_status,''),'active') END
       WHERE availability_status IS NULL OR availability_status='' OR (COALESCE(is_active,TRUE)=FALSE AND availability_status='active');
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_start TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_end TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_start TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_end TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_duration TEXT;
@@ -756,7 +758,7 @@ async function handleCustomerAuth(req, res, pathName) {
     }
     const result = await pool.query(
       `SELECT r.id, r.tracking_code, r.status, r.description, r.created_at, r.fulfillment_type,
-              r.estimated_visit_start, r.estimated_visit_end, r.estimated_duration,
+              r.customer_preferred_visit_start,r.customer_preferred_visit_end,r.estimated_visit_start, r.estimated_visit_end, r.estimated_duration,
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
                        to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title
@@ -1122,7 +1124,7 @@ async function handleAdminRoutes(req,res,pathName) {
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,r.workshop_received_at,r.workshop_note,
       r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
       tsr.response_status AS technician_schedule_response,tsr.proposed_start AS technician_proposed_start,tsr.proposed_end AS technician_proposed_end,tsr.note AS technician_schedule_note,
-      r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
+      r.customer_preferred_visit_start,r.customer_preferred_visit_end,r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
       tj.diagnosis AS technician_diagnosis,tj.work_done AS technician_work_done,tj.parts_used AS technician_parts_used,
       tj.labor_cost AS technician_labor_cost,tj.parts_cost AS technician_parts_cost,tj.total_cost AS technician_total_cost,
       tj.customer_note AS technician_customer_note,tj.updated_at AS technician_report_updated_at,
@@ -1677,6 +1679,9 @@ async function createRequest(req, res) {
     const description = String(data.description || "").trim();
     const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
     const address = String(data.address || "").trim();
+    const preferredVisitStart=data.preferredVisitStart?new Date(data.preferredVisitStart):null;
+    if(data.preferredVisitStart&&(!Number.isFinite(preferredVisitStart.getTime())||preferredVisitStart.getTime()<Date.now()-60000)) throw new Error("زمان پیشنهادی باید تاریخ و ساعت معتبری در آینده باشد.");
+    const preferredVisitEnd=preferredVisitStart?new Date(preferredVisitStart.getTime()+2*60*60*1000):null;
 
     if (name.length < 2 || phone.length < 7 || !service) {
       throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
@@ -1742,10 +1747,10 @@ async function createRequest(req, res) {
     const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const requestResult = await client.query(
       `INSERT INTO service_requests
-         (tracking_code, customer_id, service_id, description, status, fulfillment_type)
-       VALUES($1, $2, $3, $4, 'pending', $5)
+         (tracking_code, customer_id, service_id, description, status, fulfillment_type, customer_preferred_visit_start, customer_preferred_visit_end)
+       VALUES($1, $2, $3, $4, 'pending', $5, $6, $7)
        RETURNING id, tracking_code, created_at`,
-      [trackingCode, customerId, serviceId, description || null, fulfillmentType]
+      [trackingCode, customerId, serviceId, description || null, fulfillmentType, preferredVisitStart, preferredVisitEnd]
     );
     const request = requestResult.rows[0];
 
