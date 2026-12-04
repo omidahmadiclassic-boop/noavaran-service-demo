@@ -1205,8 +1205,14 @@ async function handleAdminRoutes(req,res,pathName) {
       sendJson(res,400,{ok:false,error:"زمان‌بندی معتبر نیست."});return true;
     }
     const q=await pool.query(`UPDATE service_requests SET estimated_visit_start=$2,estimated_visit_end=$3,
-      estimated_duration=$4,estimated_completion=$5,schedule_note=$6,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,updated_at=NOW()
-      WHERE id=$1 RETURNING tracking_code`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
+      estimated_duration=$4,estimated_completion=$5,schedule_note=$6,schedule_approved_at=NULL,schedule_approved_by=NULL,
+      schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,updated_at=NOW()
+      WHERE id=$1 RETURNING tracking_code,assigned_to_user_id`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
+    if(q.rowCount&&q.rows[0].assigned_to_user_id){
+      await pool.query("UPDATE technician_schedule_responses SET response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW() WHERE request_id=$1 AND technician_id=$2",[scheduleMatch[1],q.rows[0].assigned_to_user_id]);
+      await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_schedule_changed',$3,$4)",
+        [q.rows[0].assigned_to_user_id,scheduleMatch[1],"زمان مأموریت تغییر کرد","زمان جدید را بررسی و دوباره تأیید کنید."]);
+    }
     if(q.rowCount)await audit('request_schedule_updated','service_request',Number(scheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
   }
