@@ -1065,13 +1065,10 @@ async function handleAdminRoutes(req,res,pathName) {
       const d=JSON.parse(await readBody(req)||'{}'),phone=normalizeMobile(d.phone);
       if(!/^09[0-9]{9}$/.test(phone)){sendJson(res,400,{ok:false,error:'شماره موبایل معتبر نیست.'});return true;}
       client=await pool.connect();await client.query('BEGIN');
-      const existing=await client.query(`SELECT u.id,u.full_name,u.is_active,
-        BOOL_OR(r.name='owner') AS is_owner
-        FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id
-        LEFT JOIN roles r ON r.id=ur.role_id
-        WHERE u.phone=$1 GROUP BY u.id FOR UPDATE`,[phone]);
+      const existing=await client.query('SELECT id,full_name,is_active FROM users WHERE phone=$1 FOR UPDATE',[phone]);
       if(!existing.rowCount){await client.query('ROLLBACK');sendJson(res,404,{ok:false,error:'برای این شماره حساب قبلی پیدا نشد.'});return true;}
-      if(existing.rows[0].is_owner){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'نقش مدیر اصلی قابل تبدیل نیست.'});return true;}
+      const ownerCheck=await client.query("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=$1 AND r.name='owner' LIMIT 1",[existing.rows[0].id]);
+      if(ownerCheck.rowCount){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'نقش مدیر اصلی قابل تبدیل نیست.'});return true;}
       const role=await client.query("SELECT id FROM roles WHERE name='admin' LIMIT 1");
       if(!role.rowCount){await client.query('ROLLBACK');sendJson(res,500,{ok:false,error:'نقش مدیر در سیستم تعریف نشده است.'});return true;}
       await client.query('DELETE FROM user_roles WHERE user_id=$1',[existing.rows[0].id]);
