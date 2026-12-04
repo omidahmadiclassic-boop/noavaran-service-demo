@@ -42,7 +42,12 @@ class _CustomerHomeState extends State<CustomerHome> {
     final saved = await NoavaranSession.readCustomer();
     if (saved != null && saved.isNotEmpty) {
       token = saved;
-      try { await _loadDashboard(); } catch (_) { await NoavaranSession.clearCustomer(); token = null; }
+      try {
+        final identity = await api.get('/auth/me');
+        name.text = (identity['customer']?['fullName'] ?? '').toString();
+        phone.text = (identity['customer']?['phone'] ?? '').toString();
+        await _loadDashboard();
+      } catch (_) { await NoavaranSession.clearCustomer(); token = null; }
     }
     if (mounted) setState(() {});
   }
@@ -57,6 +62,8 @@ class _CustomerHomeState extends State<CustomerHome> {
       });
       token = result['sessionToken'] as String?;
       if (token == null || token!.isEmpty) throw Exception('توکن ورود از سرور دریافت نشد.');
+      name.text = (result['customer']?['fullName'] ?? name.text).toString();
+      phone.text = (result['customer']?['phone'] ?? phone.text).toString();
       await NoavaranSession.saveCustomer(token!);
       await _loadDashboard();
     } catch (e) { error = e.toString().replaceFirst('Exception: ', ''); }
