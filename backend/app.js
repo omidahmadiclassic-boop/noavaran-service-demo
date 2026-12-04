@@ -1006,7 +1006,7 @@ async function handleAdminRoutes(req,res,pathName) {
       WHERE p.status='pending' ORDER BY p.created_at ASC`);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
   }
-  const passwordReview=pathName.match(/\\/admin\\/password-change-requests\\/([0-9]+)\\/review$/);
+  const passwordReview=pathName.match(new RegExp("/admin/password-change-requests/([0-9]+)/review$"));
   if(req.method==="POST"&&passwordReview){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند درخواست تغییر رمز را تأیید یا رد کند."});return true;}
     const d=JSON.parse(await readBody(req)||"{}"),decision=String(d.decision||"");
