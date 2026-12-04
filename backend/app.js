@@ -1010,6 +1010,7 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="GET"&&pathName.endsWith("/admin/requests")){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,
       r.assigned_to_user_id,r.schedule_approved_at,r.schedule_rejected_at,r.schedule_rejection_note,au.full_name AS assigned_to_name,
+      tsr.response_status AS technician_schedule_response,tsr.proposed_start AS technician_proposed_start,tsr.proposed_end AS technician_proposed_end,tsr.note AS technician_schedule_note,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.estimated_completion,r.schedule_note,
       c.full_name,c.phone,c.city,c.address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
@@ -1018,6 +1019,7 @@ async function handleAdminRoutes(req,res,pathName) {
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
       LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN users au ON au.id=r.assigned_to_user_id
+      LEFT JOIN technician_schedule_responses tsr ON tsr.request_id=r.id AND tsr.technician_id=r.assigned_to_user_id
       WHERE ($1 IN ('owner','admin') OR r.assigned_to_user_id=$2)
       ORDER BY r.created_at DESC LIMIT 500`,[admin.role,admin.id]);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
@@ -1070,8 +1072,24 @@ async function handleAdminRoutes(req,res,pathName) {
   const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
   if(req.method==="POST"&&approveScheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
-    const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
-    if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;}
+    const assignment=await pool.query(`SELECT r.tracking_code,r.assigned_to_user_id,r.estimated_visit_start,r.estimated_visit_end,
+      tsr.response_status FROM service_requests r LEFT JOIN technician_schedule_responses tsr
+      ON tsr.request_id=r.id AND tsr.technician_id=r.assigned_to_user_id WHERE r.id=$1`,[approveScheduleMatch[1]]);
+    if(!assignment.rowCount||!assignment.rows[0].estimated_visit_start||!assignment.rows[0].estimated_visit_end){
+      sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;
+    }
+    if(!assignment.rows[0].assigned_to_user_id||assignment.rows[0].response_status!=="confirmed"){
+      sendJson(res,409,{ok:false,error:'ابتدا سرویس‌کار را ارجاع دهید و منتظر تأیید زمان توسط او بمانید.'});return true;
+    }
+    const bufferQ=await pool.query("SELECT COALESCE((setting_value #>> '{}')::int,60) AS minutes FROM app_settings WHERE setting_key='technician_travel_buffer_minutes'");
+    const bufferMinutes=Number(bufferQ.rows[0]?.minutes||60);
+    const conflict=await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
+      AND status NOT IN ('cancelled','completed') AND schedule_approved_at IS NOT NULL
+      AND estimated_visit_start < $4::timestamptz + make_interval(mins => $5)
+      AND estimated_visit_end > $3::timestamptz - make_interval(mins => $5) LIMIT 1`,
+      [assignment.rows[0].assigned_to_user_id,approveScheduleMatch[1],assignment.rows[0].estimated_visit_start,assignment.rows[0].estimated_visit_end,bufferMinutes]);
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'با توجه به مأموریت دیگر و زمان رفت‌وآمد، برنامه سرویس‌کار تداخل دارد.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[approveScheduleMatch[1],admin.id]);
     const customer=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[approveScheduleMatch[1]]);
     if(customer.rowCount){
       await createCustomerNotification(customer.rows[0].customer_id,Number(approveScheduleMatch[1]),"زمان مراجعه تأیید شد",`زمان پیشنهادی درخواست ${q.rows[0].tracking_code} تأیید شد.`,"schedule_approved");
@@ -1100,9 +1118,26 @@ async function handleAdminRoutes(req,res,pathName) {
     const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
     const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
     if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
-    const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,updated_at=NOW() WHERE id=$1 AND schedule_approved_at IS NOT NULL RETURNING tracking_code",[assignMatch[1],staffId]);
-    if(!q.rowCount){sendJson(res,409,{ok:false,error:'ابتدا زمان درخواست باید تأیید شود یا درخواست پیدا نشد.'});return true;}
-    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code});sendJson(res,200,{ok:true});return true;
+    const request=await pool.query("SELECT id,tracking_code,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
+    if(!request.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    if(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
+    const bufferQ=await pool.query("SELECT COALESCE((setting_value #>> '{}')::int,60) AS minutes FROM app_settings WHERE setting_key='technician_travel_buffer_minutes'");
+    const bufferMinutes=Number(bufferQ.rows[0]?.minutes||60);
+    const conflict=await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
+      AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
+      AND estimated_visit_start < $4::timestamptz + make_interval(mins => $5)
+      AND estimated_visit_end > $3::timestamptz - make_interval(mins => $5) LIMIT 1`,
+      [staffId,assignMatch[1],request.rows[0].estimated_visit_start,request.rows[0].estimated_visit_end,bufferMinutes]);
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'برنامه این سرویس‌کار با مأموریت دیگر یا زمان رفت‌وآمد تداخل دارد.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+      VALUES($1,$2,'pending',NULL,NULL,'',NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
+      response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW()`,[assignMatch[1],staffId]);
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_assigned',$3,$4)",
+      [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد","لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
+    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,travelBufferMinutes:bufferMinutes});
+    sendJson(res,200,{ok:true,message:'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.'});return true;
   }
   const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
   if(req.method==="GET"&&historyMatch){
