@@ -29,7 +29,7 @@ class _CustomerHomeState extends State<CustomerHome> {
   String? token;
   bool loading = false, registerMode = false;
   String? error;
-  List<dynamic> requests = [], services = [];
+  List<dynamic> requests = [], services = [], notifications = [];
   Map<String, dynamic> workshopInfo = {};
   final name = TextEditingController(), phone = TextEditingController(), password = TextEditingController();
   final city = TextEditingController(), address = TextEditingController(), description = TextEditingController();
@@ -78,10 +78,11 @@ class _CustomerHomeState extends State<CustomerHome> {
   }
 
   Future<void> _loadDashboard() async {
-    final results = await Future.wait([api.get('/customer/requests'), api.get('/services'), NoavaranApi().get('/workshop-info')]);
+    final results = await Future.wait([api.get('/customer/requests'), api.get('/services'), NoavaranApi().get('/workshop-info'), api.get('/customer/notifications')]);
     requests = (results[0]['requests'] as List?) ?? [];
     services = (results[1]['services'] as List?) ?? [];
     workshopInfo = Map<String, dynamic>.from(results[2]['workshop'] ?? {});
+    notifications = (results[3]['notifications'] as List?) ?? [];
     if (services.isNotEmpty && selectedService == null) {
       final s = services.first;
       selectedService = (s['title_fa'] ?? s['title'] ?? s['name'] ?? '').toString();
@@ -181,6 +182,10 @@ class _CustomerHomeState extends State<CustomerHome> {
           const Text('ورود شما پس از ۲۴ ساعت به‌صورت خودکار منقضی می‌شود.', style: TextStyle(fontSize: 12, color: Colors.grey)),
         ]))),
         const SizedBox(height: 10),
+        Text('اعلان‌های حساب کاربری', style: Theme.of(context).textTheme.titleLarge),
+        if (notifications.isEmpty) const Text('اعلان جدیدی ندارید.'),
+        ...notifications.take(10).map((n) => Card(child: ListTile(leading: const Icon(Icons.notifications_active_outlined), title: Text((n['title'] ?? '').toString()), subtitle: Text((n['body'] ?? '').toString())))),
+        const SizedBox(height: 12),
         Text('درخواست‌های من', style: Theme.of(context).textTheme.titleLarge),
         if (requests.isEmpty) const Padding(padding: EdgeInsets.all(18), child: Text('هنوز درخواستی ثبت نکرده‌اید.')),
         ...requests.map((r) => Card(child: ListTile(
