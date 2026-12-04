@@ -1072,12 +1072,13 @@ async function handleAdminRoutes(req,res,pathName) {
   const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
   if(req.method==="POST"&&approveScheduleMatch){
     if(!canSchedule){sendJson(res,403,{ok:false,error:'اجازه تأیید زمان را ندارید.'});return true;}
-    const assignment=await pool.query(`SELECT r.tracking_code,r.assigned_to_user_id,r.estimated_visit_start,r.estimated_visit_end,
+    const assignment=await pool.query(`SELECT r.tracking_code,r.fulfillment_type,r.assigned_to_user_id,r.estimated_visit_start,r.estimated_visit_end,
       tsr.response_status FROM service_requests r LEFT JOIN technician_schedule_responses tsr
       ON tsr.request_id=r.id AND tsr.technician_id=r.assigned_to_user_id WHERE r.id=$1`,[approveScheduleMatch[1]]);
     if(!assignment.rowCount||!assignment.rows[0].estimated_visit_start||!assignment.rows[0].estimated_visit_end){
       sendJson(res,409,{ok:false,error:'ابتدا تاریخ و ساعت معتبر ثبت شود.'});return true;
     }
+    if(assignment.rows[0].fulfillment_type==="workshop_dropoff"){sendJson(res,409,{ok:false,error:"درخواست تحویل کارگاه نیاز به زمان مراجعه و تأیید زمان سرویس‌کار ندارد."});return true;}
     if(!assignment.rows[0].assigned_to_user_id||assignment.rows[0].response_status!=="confirmed"){
       sendJson(res,409,{ok:false,error:'ابتدا سرویس‌کار را ارجاع دهید و منتظر تأیید زمان توسط او بمانید.'});return true;
     }
@@ -1112,18 +1113,19 @@ async function handleAdminRoutes(req,res,pathName) {
     await audit('schedule_rejected','service_request',Number(rejectScheduleMatch[1]),{trackingCode:q.rows[0].tracking_code,reason});
     sendJson(res,200,{ok:true});return true;
   }
-  const assignMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/assign$'));
+  const workshopReceivedMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/workshop-received
   if(req.method==="POST"&&assignMatch){
     if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
     const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
     const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
     if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
-    const request=await pool.query("SELECT id,tracking_code,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
+    const request=await pool.query("SELECT id,tracking_code,fulfillment_type,workshop_received_at,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
     if(!request.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
-    if(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
+    if(request.rows[0].fulfillment_type==="workshop_dropoff"&&!request.rows[0].workshop_received_at){sendJson(res,409,{ok:false,error:'ابتدا دریافت دستگاه در کارگاه را ثبت کنید.'});return true;}
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff"&&(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end)){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
     const bufferQ=await pool.query("SELECT COALESCE((setting_value #>> '{}')::int,60) AS minutes FROM app_settings WHERE setting_key='technician_travel_buffer_minutes'");
     const bufferMinutes=Number(bufferQ.rows[0]?.minutes||60);
-    const conflict=await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
+    const conflict=request.rows[0].fulfillment_type==="workshop_dropoff"?{rowCount:0}:await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
       AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
       AND estimated_visit_start < $4::timestamptz + make_interval(mins => $5)
       AND estimated_visit_end > $3::timestamptz - make_interval(mins => $5) LIMIT 1`,
@@ -1131,12 +1133,1450 @@ async function handleAdminRoutes(req,res,pathName) {
     if(conflict.rowCount){sendJson(res,409,{ok:false,error:'برنامه این سرویس‌کار با مأموریت دیگر یا زمان رفت‌وآمد تداخل دارد.'});return true;}
     const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
-    await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff") await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
       VALUES($1,$2,'pending',NULL,NULL,'',NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
       response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW()`,[assignMatch[1],staffId]);
     await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_assigned',$3,$4)",
-      [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد","لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
-    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,travelBufferMinutes:bufferMinutes});
+      [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد",request.rows[0].fulfillment_type==="workshop_dropoff"?"دستگاه تحویل‌شده به کارگاه برای انجام تعمیر به شما ارجاع شد.":"لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
+    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,fulfillmentType:request.rows[0].fulfillment_type,travelBufferMinutes:bufferMinutes});
+    sendJson(res,200,{ok:true,message:'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.'});return true;
+  }
+  const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
+  if(req.method==="GET"&&historyMatch){
+    if(admin.role==='technician'){
+      const owned=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[historyMatch[1],admin.id]);
+      if(!owned.rowCount){sendJson(res,403,{ok:false,error:'به سوابق این درخواست دسترسی ندارید.'});return true;}
+    }
+    const q=await pool.query(`SELECT h.old_status,h.new_status,h.note,h.created_at,u.full_name AS changed_by
+      FROM request_status_history h LEFT JOIN users u ON u.id=h.changed_by
+      WHERE h.request_id=$1 ORDER BY h.created_at DESC LIMIT 100`,[historyMatch[1]]);
+    sendJson(res,200,{ok:true,history:q.rows});return true;
+  }
+  const adminAttachmentMatch=pathName.match(new RegExp("(?:/api)?/v1/admin/attachments/([0-9a-f-]{36})$","i"));
+  if(req.method==="GET"&&adminAttachmentMatch){
+    const q=await pool.query("SELECT request_id,original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});return true;}
+    if(admin.role==="technician"){
+      const own=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[q.rows[0].request_id,admin.id]);
+      if(!own.rowCount){sendJson(res,403,{ok:false,error:"به پیوست این درخواست دسترسی ندارید."});return true;}
+    }
+    const file=q.rows[0],filePath=path.join(uploadDir,file.storage_name);
+    if(!fs.existsSync(filePath)){sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});return true;}
+    res.writeHead(200,{"content-type":file.mime_type,"content-length":file.size_bytes,
+      "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+      "cache-control":"private, no-store","x-content-type-options":"nosniff"});
+    fs.createReadStream(filePath).pipe(res);return true;
+  }
+  const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
+  if(req.method==="POST"&&statusMatch){
+    const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
+    
+    if(admin.role==='technician'&&!['in_progress','completed'].includes(d.status)){sendJson(res,403,{ok:false,error:'سرویس‌کار فقط می‌تواند وضعیت کار ارجاع‌شده را تغییر دهد.'});return true;}
+    if(!allowed.includes(d.status)){sendJson(res,400,{ok:false,error:"وضعیت معتبر نیست."});return true;}
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      const old=await client.query("SELECT status,assigned_to_user_id,tracking_code FROM service_requests WHERE id=$1 FOR UPDATE",[statusMatch[1]]);
+      if(!old.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"درخواست پیدا نشد."});return true;}
+      if(admin.role==='technician'&&String(old.rows[0].assigned_to_user_id)!==String(admin.id)){await client.query('ROLLBACK');sendJson(res,403,{ok:false,error:'این درخواست به شما ارجاع نشده است.'});return true;}
+      await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[statusMatch[1],d.status]);
+      await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
+        [statusMatch[1],old.rows[0].status,d.status,admin.id,String(d.note||"تغییر از پنل مدیریت").slice(0,1000)]);
+      await client.query("COMMIT");
+      if(old.rows[0].status!==d.status){
+        const info=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[statusMatch[1]]);
+        if(info.rowCount){
+          const statusNames={pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"};
+          await createCustomerNotification(info.rows[0].customer_id,Number(statusMatch[1]),"وضعیت درخواست تغییر کرد",`وضعیت درخواست ${old.rows[0].tracking_code} به «${statusNames[d.status]}» تغییر کرد.`,"status_changed");
+          if(d.status==="approved")sendTemplatedSms(info.rows[0].phone,"approved",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else if(d.status==="cancelled")sendTemplatedSms(info.rows[0].phone,"rejected",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else sendTemplatedSms(info.rows[0].phone,"status",{trackingCode:old.rows[0].tracking_code,status:statusNames[d.status]},Number(statusMatch[1])).catch(()=>{});
+        }
+      }
+      await audit('request_status_changed','service_request',Number(statusMatch[1]),{oldStatus:old.rows[0].status,newStatus:d.status,note:String(d.note||'').slice(0,1000),trackingCode:old.rows[0].tracking_code});
+      sendJson(res,200,{ok:true});return true;
+    }catch(e){await client.query("ROLLBACK");console.error("Status update:",e.message);sendJson(res,500,{ok:false,error:"تغییر وضعیت انجام نشد."});return true;}
+    finally{client.release();}
+  }
+  const scheduleMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/schedule$"));
+  if(req.method==="POST"&&scheduleMatch){
+    if(!canSchedule){sendJson(res,403,{ok:false,error:'سرویس‌کار اجازه تغییر زمان‌بندی را ندارد.'});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),start=d.visitStart?new Date(d.visitStart):null,end=d.visitEnd?new Date(d.visitEnd):null,done=d.completion?new Date(d.completion):null;
+    if((start&&!Number.isFinite(start.getTime()))||(end&&!Number.isFinite(end.getTime()))||(done&&!Number.isFinite(done.getTime()))||
+      (start&&end&&end<=start)||(done&&start&&done<start)||String(d.duration||"").length>80||String(d.note||"").length>1000){
+      sendJson(res,400,{ok:false,error:"زمان‌بندی معتبر نیست."});return true;
+    }
+    const q=await pool.query(`UPDATE service_requests SET estimated_visit_start=$2,estimated_visit_end=$3,
+      estimated_duration=$4,estimated_completion=$5,schedule_note=$6,schedule_approved_at=NULL,schedule_approved_by=NULL,
+      schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,updated_at=NOW()
+      WHERE id=$1 RETURNING tracking_code,assigned_to_user_id`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
+    if(q.rowCount&&q.rows[0].assigned_to_user_id){
+      await pool.query("UPDATE technician_schedule_responses SET response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW() WHERE request_id=$1 AND technician_id=$2",[scheduleMatch[1],q.rows[0].assigned_to_user_id]);
+      await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_schedule_changed',$3,$4)",
+        [q.rows[0].assigned_to_user_id,scheduleMatch[1],"زمان مأموریت تغییر کرد","زمان جدید را بررسی و دوباره تأیید کنید."]);
+    }
+    if(q.rowCount)await audit('request_schedule_updated','service_request',Number(scheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
+  }
+  if(admin.role!=='owner'&&admin.role!=='admin'&&(pathName.includes('/admin/services')||pathName.includes('/admin/prices'))){sendJson(res,403,{ok:false,error:'به مدیریت خدمات و قیمت‌ها دسترسی ندارید.'});return true;}
+  const serviceImageUploadMatch=pathName.match(new RegExp("/admin/services/([0-9]+)/image$"));
+  if(req.method==="POST"&&serviceImageUploadMatch){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تصویر خدمات را تغییر دهد."});return true;}
+    let file;
+    try{
+      await receiveServiceImage(req,res);file=req.file;
+      if(!file||!String(file.mimetype||"").startsWith("image/")){if(file)try{fs.unlinkSync(file.path)}catch{};sendJson(res,400,{ok:false,error:"یک فایل تصویر معتبر انتخاب کنید."});return true;}
+      const serviceId=serviceImageUploadMatch[1];
+      const exists=await pool.query("SELECT id FROM services WHERE id=$1",[serviceId]);
+      if(!exists.rowCount){fs.unlinkSync(file.path);sendJson(res,404,{ok:false,error:"خدمت پیدا نشد."});return true;}
+      const images=readServiceImageMap(),old=images[String(serviceId)];
+      images[String(serviceId)]={file:file.filename,mime:file.mimetype,originalName:String(file.originalname||"").slice(0,180),updatedAt:new Date().toISOString()};
+      writeServiceImageMap(images);
+      if(old&&old.file&&old.file!==file.filename)try{fs.unlinkSync(path.join(uploadDir,old.file))}catch{}
+      await audit("service_image_replaced","service",Number(serviceId),{file:file.filename});
+      sendJson(res,200,{ok:true,imageUrl:"/api/v1/service-images/"+serviceId+"?v="+encodeURIComponent(file.filename)});return true;
+    }catch(err){if(file)try{fs.unlinkSync(file.path)}catch{};console.error("Service image upload:",err.message);sendJson(res,400,{ok:false,error:err.message||"بارگذاری تصویر انجام نشد."});return true;}
+  }
+  const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
+  if(req.method==="POST"&&serviceUpdateMatch){
+    const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+      const cols=new Set(meta.rows.map(x=>x.column_name));
+      if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"تغییر وضعیت این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال وجود ندارد."});return true;}
+      const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceUpdateMatch[1]]);
+      if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
+    const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
+    if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){sendJson(res,400,{ok:false,error:"اطلاعات خدمت معتبر نیست."});return true;}
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    const candidates=[["title_fa",fa],["title",fa],["name",fa],["service_name",fa],["service_title",fa],["label",fa],["title_en",en],["name_en",en],["service_name_en",en],["description_fa",desc],["description",desc],["details",desc],["is_active",d.isActive!==false]];
+    const chosen=[];for(const [col,val] of candidates){if(cols.has(col)&&!chosen.some(x=>x[0]===col))chosen.push([col,val]);}
+    if(!chosen.length){sendJson(res,400,{ok:false,error:"فیلدی برای ویرایش خدمت پیدا نشد."});return true;}
+    const sets=chosen.map((x,i)=>String.fromCharCode(34)+x[0]+String.fromCharCode(34)+"=$"+(i+1)).join(",");
+    const vals=chosen.map(x=>x[1]);vals.push(serviceUpdateMatch[1]);
+    const q=await pool.query("UPDATE services SET "+sets+" WHERE id=$"+vals.length+" RETURNING id",vals);
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  const serviceDeleteMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
+  if(req.method==="POST"&&serviceDeleteMatch){
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"حذف امن این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال در جدول خدمات وجود ندارد."});return true;}
+    const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceDeleteMatch[1]]);
+    if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/services")){
+    const d=JSON.parse(await readBody(req)||"{}");
+    const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
+    if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){
+      sendJson(res,400,{ok:false,error:"عنوان فارسی خدمت الزامی است."});return true;
+    }
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    const candidates=[["title_fa",fa],["title",fa],["name",fa],["service_name",fa],["service_title",fa],["label",fa],
+      ["title_en",en],["name_en",en],["service_name_en",en],["description_fa",desc],["description",desc],["details",desc],["is_active",true]];
+    const chosen=[],values=[];
+    for(const [col,val] of candidates){if(cols.has(col)&&!chosen.some(x=>x[0]===col)){chosen.push([col,val]);values.push(val);}}
+    if(!chosen.some(x=>["title_fa","title","name","service_name","service_title","label"].includes(x[0]))){
+      sendJson(res,500,{ok:false,error:"ساختار جدول خدمات نیاز به بررسی مدیر فنی دارد."});return true;
+    }
+    const names=chosen.map(x=>'"'+x[0]+'"').join(",");
+    const params=values.map((_,i)=>"$"+(i+1)).join(",");
+    const q=await pool.query("INSERT INTO services("+names+") VALUES("+params+") RETURNING id",values);
+    sendJson(res,201,{ok:true,serviceId:q.rows[0].id});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/services")){
+    const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
+    sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
+  }
+  const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="POST"&&priceUpdateMatch){
+    const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceUpdateMatch[1]]);
+      if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
+    const title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
+    const max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query(
+      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,is_active=COALESCE($7,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
+      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
+    );
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
+  }
+  const priceDeleteMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="POST"&&priceDeleteMatch){
+    const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceDeleteMatch[1]]);
+    if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/prices")){
+    const q=await pool.query("SELECT * FROM service_prices ORDER BY updated_at DESC");
+    sendJson(res,200,{ok:true,prices:q.rows});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/prices")){
+    const d=JSON.parse(await readBody(req)||"{}"),title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice),max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!Number.isInteger(Number(d.serviceId))||!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query("INSERT INTO service_prices(service_id,item_title,min_price,max_price,currency,note) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
+      [Number(d.serviceId),title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]);
+    sendJson(res,201,{ok:true,price:q.rows[0]});return true;
+  }
+  sendJson(res,404,{ok:false,error:"مسیر مدیریت پیدا نشد."});return true;
+}
+
+async function handleTelegramUpdate(update) {
+  const message = update && update.message;
+  if (!message || !message.chat) return;
+  const chatId = String(message.chat.id);
+  const command = String(message.text || "").trim();
+  let role = chatId === String(OWNER_CHAT_ID || "") ? "owner" : null;
+  if (!role) {
+    const access = await pool.query(
+      "SELECT role FROM telegram_users WHERE chat_id=$1 AND is_active=TRUE LIMIT 1",
+      [chatId]
+    );
+    role = access.rows[0]?.role || null;
+  }
+  if (!role) {
+    await telegram("sendMessage", { chat_id: chatId, text: "این ربات خصوصی نوآوران سرویس است و شما هنوز دسترسی ندارید." });
+    return;
+  }
+  if (command === "/start" || command === "/help") {
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام\n/schedule - ثبت زمان مراجعه\n/users - فهرست کاربران (مالک)\n/adduser - افزودن کاربر (مالک)\n/removeuser - حذف دسترسی (مالک)\n/role - تغییر نقش (مالک)\n/adminsetup - ساخت کد پنل مدیریت (مالک)"
+    });
+  } else if (command === "/status") {
+    const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: `اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: ${result.rows[0].total}`
+    });
+  } else if (command === "/adminsetup" && role === "owner") {
+    const setupToken = crypto.randomBytes(24).toString("base64url");
+    const setupHash = crypto.createHash("sha256").update(setupToken).digest("hex");
+    await pool.query("INSERT INTO admin_setup_tokens(token_hash,expires_at) VALUES($1,NOW()+INTERVAL '15 minutes')",[setupHash]);
+    await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\n${setupToken}\n\nاین کد را محرمانه نگه دارید.`});
+  } else if (command === "/users" && role === "owner") {
+    const result = await pool.query("SELECT chat_id,display_name,role,is_active FROM telegram_users ORDER BY created_at DESC LIMIT 100");
+    const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
+    await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\n" + rows.join("\n") : "هنوز کاربری اضافه نشده است." });
+  } else if (command.startsWith("/adduser ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length >= 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
+    if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
+    else {
+      await pool.query(`INSERT INTO telegram_users(chat_id,display_name,role,is_active)
+        VALUES($1,$2,$3,TRUE) ON CONFLICT(chat_id) DO UPDATE
+        SET display_name=EXCLUDED.display_name,role=EXCLUDED.role,is_active=TRUE`,
+        [m[1],m[3].slice(0,150)||null,m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: `دسترسی ${m[1]} با نقش ${m[2]} فعال شد.` });
+    }
+  } else if (command.startsWith("/removeuser ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length === 2 && /^-?\d+$/.test(parts[1]) ? [command,parts[1]] : null;
+    if (!m || m[1] === chatId || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "شناسه کاربر معتبر نیست یا حذف مالک مجاز نیست." });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET is_active=FALSE WHERE chat_id=$1 RETURNING chat_id",[m[1]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `دسترسی ${m[1]} غیرفعال شد.` : "کاربر پیدا نشد." });
+    }
+  } else if (command.startsWith("/role ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length === 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2]] : null;
+    if (!m || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /role شناسه admin|technician|viewer" });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET role=$2 WHERE chat_id=$1 AND is_active=TRUE RETURNING chat_id",[m[1],m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `نقش ${m[1]} به ${m[2]} تغییر کرد.` : "کاربر فعال پیدا نشد." });
+    }
+  } else if (command === "/id") {
+    await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
+  } else if (command.startsWith("/schedule ") && ["owner","admin","technician"].includes(role)) {
+    const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
+    if (!parts) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی (تاریخ‌ها با منطقه زمانی +03:30):\n/schedule شناسه شروع‌مراجعه پایان‌مراجعه مدت زمان‌اتمام توضیح\nنمونه:\n/schedule 25 2026-12-01T10:00:00+03:30 2026-12-01T12:00:00+03:30 2-3ساعت 2026-12-01T18:00:00+03:30 نیاز به بررسی قطعه دارد" });
+      return;
+    }
+    const [, requestId, visitStart, visitEnd, duration, completion, note] = parts;
+    const startDate = new Date(visitStart);
+    const endDate = new Date(visitEnd);
+    const completionDate = new Date(completion);
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) ||
+        !Number.isFinite(completionDate.getTime()) || endDate <= startDate ||
+        completionDate < startDate || duration.length > 80 || note.length > 1000) {
+      await telegram("sendMessage", { chat_id: chatId, text: "تاریخ‌ها یا اطلاعات زمان‌بندی معتبر نیستند." });
+      return;
+    }
+    const updated = await pool.query(
+      `UPDATE service_requests
+       SET estimated_visit_start=$2, estimated_visit_end=$3,
+           estimated_duration=$4, estimated_completion=$5,
+           schedule_note=$6, updated_at=NOW()
+       WHERE id=$1
+       RETURNING tracking_code`,
+      [requestId, startDate, endDate, duration, completionDate, note]
+    );
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: updated.rowCount
+        ? `زمان‌بندی درخواست ${updated.rows[0].tracking_code} ثبت شد.\nمراجعه: ${visitStart} تا ${visitEnd}\nمدت تخمینی: ${duration}\nاتمام تقریبی: ${completion}\nتوضیح: ${note}`
+        : "درخواستی با این شناسه پیدا نشد."
+    });
+  } else {
+    await telegram("sendMessage", { chat_id: chatId, text: "دستور شناخته نشد. /help" });
+  }
+}
+
+function receiveAttachments(req, res) {
+  return new Promise((resolve, reject) => {
+    upload.array("attachments", 5)(req, res, err => err ? reject(err) : resolve());
+  });
+}
+
+async function createRequest(req, res) {
+  if (!requestOriginAllowed(req)) return sendJson(res,403,{ok:false,error:"Origin not allowed."});
+  if (!checkRateLimit(req,"public-request",10,60*60*1000)) return sendJson(res,429,{ok:false,error:"تعداد درخواست‌ها زیاد است. یک ساعت بعد دوباره تلاش کنید."});
+  let files = [];
+  let client;
+  try {
+    const contentType = String(req.headers["content-type"] || "");
+    let data;
+    if (contentType.includes("multipart/form-data")) {
+      await receiveAttachments(req, res);
+      files = req.files || [];
+      data = req.body || {};
+    } else {
+      data = JSON.parse(await readBody(req) || "{}");
+    }
+
+    const name = String(data.name || "").trim();
+    const phone = String(data.phone || "").trim();
+    const service = String(data.service || "").trim();
+    const city = String(data.city || "").trim();
+    const description = String(data.description || "").trim();
+    const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
+    const address = String(data.address || "").trim();
+
+    if (name.length < 2 || phone.length < 7 || !service) {
+      throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
+    }
+    if (name.length > 150 || phone.length > 30 || service.length > 200 ||
+        city.length > 100 || address.length > 500 || description.length > 5000) {
+      throw new Error("طول یکی از فیلدها بیش از حد مجاز است.");
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    // Keep the existing normalized customer/request schema intact.
+    const signedInCustomer = await authenticateCustomer(req);
+    let customerId;
+    if (signedInCustomer) {
+      const updatedCustomer = await client.query(
+        "UPDATE customers SET full_name=$1, city=$2, address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$4 RETURNING id",
+        [name, city || "", address, signedInCustomer.customer_id]
+      );
+      if (!updatedCustomer.rowCount) throw new Error("حساب مشتری پیدا نشد.");
+      customerId = updatedCustomer.rows[0].id;
+    } else {
+      const customerResult = await client.query(
+        `INSERT INTO customers(full_name, phone, city, address)
+         VALUES($1, $2, $3, $4)
+         RETURNING id`,
+        [name, phone, city || "", address]
+      );
+      customerId = customerResult.rows[0].id;
+    }
+
+    // Service is optional in the database; the public form may contain
+    // a service label that has not yet been seeded into the services table.
+    const serviceColumnsResult = await client.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'"
+    );
+    const availableServiceColumns = new Set(serviceColumnsResult.rows.map(row => row.column_name));
+    const serviceLabelColumn = ["title_fa", "title", "name", "service_name", "service_title", "label"]
+      .find(column => availableServiceColumns.has(column));
+    let serviceId = null;
+    if (serviceLabelColumn) {
+      const serviceResult = await client.query(
+        `SELECT id FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+        [service]
+      );
+      serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
+    }
+
+    const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const requestResult = await client.query(
+      `INSERT INTO service_requests
+         (tracking_code, customer_id, service_id, description, status, fulfillment_type)
+       VALUES($1, $2, $3, $4, 'pending', $5)
+       RETURNING id, tracking_code, created_at`,
+      [trackingCode, customerId, serviceId, description || null, fulfillmentType]
+    );
+    const request = requestResult.rows[0];
+
+    // Record the initial state when the history table is available.
+    await client.query(
+      `INSERT INTO request_status_history(request_id, old_status, new_status, note)
+       VALUES($1, NULL, 'pending', 'ثبت درخواست از طریق وب‌سایت')`,
+      [request.id]
+    );
+
+    const attachments = [];
+    for (const file of files) {
+      const attachmentId = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO request_attachments
+          (id, request_id, original_name, mime_type, size_bytes, storage_name)
+         VALUES($1, $2, $3, $4, $5, $6)`,
+        [
+          attachmentId,
+          request.id,
+          path.basename(file.originalname).slice(0, 255),
+          file.mimetype,
+          file.size,
+          file.filename
+        ]
+      );
+      attachments.push({
+        id: attachmentId,
+        name: path.basename(file.originalname),
+        type: file.mimetype,
+        url: `${PUBLIC_BASE_URL}/api/v1/attachments/${attachmentId}`
+      });
+    }
+
+    await client.query("COMMIT");
+
+    try {
+      await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
+      const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+        WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin')`);
+      for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+    } catch(notificationError) { console.error("Staff notification creation failed:",notificationError.message); }
+    sendTemplatedSms(phone,"received",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+
+    if (BOT_TOKEN && OWNER_CHAT_ID) {
+      const message =
+        `🔔 درخواست جدید نوآوران سرویس\n\nکد پیگیری: ${request.tracking_code}\nشماره داخلی: #${request.id}\nنام: ${name}\nتلفن: ${phone}\nخدمت: ${service}\nشهر: ${city || "—"}\nشرح: ${description || "—"}\nپیوست‌ها: ${attachments.length}\n${attachments.map((a, i) => `${i + 1}. ${a.name}: ${a.url}`).join("\n")}\nزمان: ${request.created_at.toISOString()}`;
+      telegram("sendMessage", {
+        chat_id: OWNER_CHAT_ID,
+        text: message,
+        disable_web_page_preview: true
+      }).catch(err => console.error("Telegram notification failed:", err.message));
+    }
+
+    return sendJson(res, 201, {
+      ok: true,
+      request: {
+        id: request.id,
+        trackingCode: request.tracking_code,
+        createdAt: request.created_at,
+        attachments
+      },
+      message: "درخواست شما با موفقیت ثبت شد."
+    });
+  } catch (err) {
+    if (client) {
+      try { await client.query("ROLLBACK"); } catch {}
+    }
+    for (const file of (files.length ? files : (req.files || []))) {
+      try { fs.unlinkSync(file.path); } catch {}
+    }
+    console.error("Request creation failed:", err.message);
+    const status = err instanceof multer.MulterError ? 413 :
+      (err.message === "Request body too large" ? 413 : 400);
+    return sendJson(res, status, {
+      ok: false,
+      error: err.message || "ثبت درخواست انجام نشد."
+    });
+  } finally {
+    if (client) client.release();
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const pathName = url.pathname.replace(/\/+$/, "") || "/";
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "access-control-allow-origin": PUBLIC_BASE_URL,
+      "vary": "Origin",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-headers": "content-type,x-telegram-bot-api-secret-token",
+      "access-control-max-age": "600"
+    });
+    return res.end();
+  }
+
+  if (req.method === "GET" &&
+      (pathName === "/" || pathName.endsWith("/api") || pathName.endsWith("/health"))) {
+    let database = "not_checked";
+    let schemaReady = false;
+    try {
+      await pool.query("SELECT 1");
+      database = "connected";
+      const schema = await pool.query(
+        `SELECT
+          to_regclass('public.services') IS NOT NULL AS services,
+          to_regclass('public.service_requests') IS NOT NULL AS service_requests,
+          to_regclass('public.request_attachments') IS NOT NULL AS request_attachments,
+          to_regclass('public.customer_accounts') IS NOT NULL AS customer_accounts,
+          to_regclass('public.admin_setup_tokens') IS NOT NULL AS admin_setup_tokens,
+          to_regclass('public.auth_sessions') IS NOT NULL AS auth_sessions,
+          to_regclass('public.admin_sessions') IS NOT NULL AS admin_sessions,
+          to_regclass('public.notifications') IS NOT NULL AS notifications,
+          to_regclass('public.sms_settings') IS NOT NULL AS sms_settings,
+          to_regclass('public.sms_logs') IS NOT NULL AS sms_logs,
+          to_regclass('public.technician_specialties') IS NOT NULL AS technician_specialties,
+          to_regclass('public.technician_availability') IS NOT NULL AS technician_availability,
+          to_regclass('public.technician_schedule_responses') IS NOT NULL AS technician_schedule_responses,
+          to_regclass('public.technician_job_reports') IS NOT NULL AS technician_job_reports,
+          to_regclass('public.app_settings') IS NOT NULL AS app_settings`
+      );
+      const checks = schema.rows[0] || {};
+      schemaReady = Object.values(checks).every(Boolean);
+      return sendJson(res,200,{
+        ok:true,service:"Noavaran Service API",database,schemaReady,
+        schemaChecks:checks,
+        initialization:databaseInitialized?"complete":(databaseInitError?"failed":"running"),
+        initializationError:databaseInitError,
+        telegramConfigured:Boolean(BOT_TOKEN && OWNER_CHAT_ID)
+      });
+    } catch {
+      database = "disconnected";
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      service: "Noavaran Service API",
+      database,
+      schemaReady,
+      telegramConfigured: Boolean(BOT_TOKEN && OWNER_CHAT_ID)
+    });
+  }
+
+  const publicServiceImageMatch=pathName.match(/\/v1\/service-images\/([0-9]+)$/);
+  if(req.method==="GET"&&publicServiceImageMatch){
+    const entry=readServiceImageMap()[publicServiceImageMatch[1]];
+    if(!entry||!entry.file){res.writeHead(404,{"cache-control":"no-store"});return res.end("Not found");}
+    const filePath=path.join(uploadDir,entry.file);
+    if(!fs.existsSync(filePath)){res.writeHead(404);return res.end("Not found");}
+    res.writeHead(200,{"content-type":entry.mime||"image/webp","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"});
+    return fs.createReadStream(filePath).pipe(res);
+  }
+
+  if (req.method==="GET" && pathName.endsWith("/v1/services")) {
+    try {
+      const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
+      const images=readServiceImageMap();
+      return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
+    } catch(err) {
+      console.error("Public services failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت خدمات انجام نشد."});
+    }
+  }
+  if (req.method==="GET" && pathName.endsWith("/v1/prices")) {
+    try {
+      const result=await pool.query(`SELECT p.id,p.service_id,p.item_title,p.min_price,p.max_price,p.currency,p.note,
+        COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title
+        FROM service_prices p LEFT JOIN services s ON s.id=p.service_id
+        WHERE COALESCE(p.is_active,TRUE)=TRUE ORDER BY p.updated_at DESC`);
+      return sendJson(res,200,{ok:true,prices:result.rows});
+    } catch(err) {
+      console.error("Public prices failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت قیمت‌ها انجام نشد."});
+    }
+  }
+
+  try {
+    if (await handleTechnicianRoutes(req,res,pathName)) return;
+    if (await handleAdminRoutes(req, res, pathName)) return;
+    if (await handleCustomerAuth(req, res, pathName)) return;
+  } catch (err) {
+    console.error("Customer API failed:", err.message);
+    return sendJson(res, 500, { ok: false, error: "خطای داخلی سرور." });
+  }
+
+  // cPanel Passenger may strip the /api mount prefix, so match both forms.
+  const attachmentMatch = pathName.match(new RegExp("(?:/api)?/v1/attachments/([0-9a-f-]{36})$","i"));
+  if (req.method === "GET" && attachmentMatch) {
+    try {
+      const customer = await authenticateCustomer(req);
+      if (!customer) return sendJson(res,401,{ok:false,error:"برای دریافت فایل وارد حساب کاربری شوید."});
+      const result = await pool.query(
+        `SELECT a.original_name,a.mime_type,a.size_bytes,a.storage_name
+         FROM request_attachments a
+         JOIN service_requests r ON r.id=a.request_id
+         WHERE a.id=$1 AND r.customer_id=$2 LIMIT 1`,
+        [attachmentMatch[1],customer.customer_id]
+      );
+      if (!result.rowCount) return sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});
+      const file=result.rows[0],filePath=path.join(uploadDir,file.storage_name);
+      if (!fs.existsSync(filePath)) return sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});
+      res.writeHead(200,{
+        "content-type":file.mime_type,
+        "content-length":file.size_bytes,
+        "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+        "cache-control":"private, no-store",
+        "x-content-type-options":"nosniff",
+        "access-control-allow-origin":PUBLIC_BASE_URL,
+        "vary":"Origin"
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    } catch(err) {
+      console.error("Attachment download failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت فایل انجام نشد."});
+    }
+  }
+
+  if (req.method === "POST" &&
+      (pathName.endsWith("/api/v1/requests") || pathName.endsWith("/v1/requests"))) {
+    return createRequest(req, res);
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/telegram/webhook")) {
+    if (!WEBHOOK_SECRET ||
+        req.headers["x-telegram-bot-api-secret-token"] !== WEBHOOK_SECRET) {
+      return sendJson(res, 403, { ok: false, error: "Forbidden" });
+    }
+    try {
+      const update = JSON.parse(await readBody(req) || "{}");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      handleTelegramUpdate(update).catch(err =>
+        console.error("Telegram update failed:", err.message)
+      );
+    } catch {
+      return sendJson(res, 400, { ok: false, error: "Invalid request" });
+    }
+    return;
+  }
+
+  return sendJson(res, 404, { ok: false, error: "Not found" });
+});
+
+async function configureTelegramWebhook() {
+  if (!BOT_TOKEN || !WEBHOOK_SECRET || !PUBLIC_BASE_URL || !databaseInitialized) return;
+  try {
+    await telegram("setMyCommands", {
+      commands: [
+        { command: "start", description: "شروع و نمایش راهنما" },
+        { command: "help", description: "راهنمای ربات" },
+        { command: "status", description: "وضعیت اتصال و تعداد درخواست‌ها" },
+        { command: "id", description: "نمایش شناسه تلگرام من" },
+        { command: "schedule", description: "راهنمای زمان‌بندی مراجعه" },
+        { command: "users", description: "فهرست کاربران (ویژه مالک)" },
+        { command: "adduser", description: "افزودن کاربر (ویژه مالک)" },
+        { command: "removeuser", description: "حذف دسترسی کاربر (ویژه مالک)" },
+        { command: "role", description: "تغییر نقش کاربر (ویژه مالک)" },
+        { command: "adminsetup", description: "کد ورود پنل مدیریت (ویژه مالک)" }
+      ]
+    });
+    await telegram("setChatMenuButton", { menu_button: { type: "commands" } });
+    await telegram("setWebhook", {
+      url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
+      secret_token: WEBHOOK_SECRET,
+      allowed_updates: ["message"]
+    });
+    const info = await telegram("getWebhookInfo");
+    console.log("TELEGRAM_WEBHOOK_CONFIGURED", JSON.stringify({
+      urlConfigured: Boolean(info.result && info.result.url),
+      pendingUpdates: info.result?.pending_update_count || 0,
+      lastErrorDate: info.result?.last_error_date || null,
+      lastErrorMessage: info.result?.last_error_message || null
+    }));
+  } catch (err) {
+    console.error("Telegram webhook setup failed:", err.message);
+  }
+}
+
+server.listen(PORT, "0.0.0.0", async () => {
+  console.log(`Noavaran Service API listening on port ${PORT}`);
+  try {
+    await initializeDatabase();
+    await configureTelegramWebhook();
+  } catch (err) {
+    databaseInitError = String(err.message || err).slice(0,500);
+    console.error("Startup initialization failed:", err.message);
+  }
+});
+
+// Retry webhook registration periodically so DNS/SSL recovery does not require
+// a manual Node application restart.
+const webhookRetryTimer = setInterval(() => {
+  configureTelegramWebhook().catch(err => console.error("Webhook retry failed:", err.message));
+}, 5 * 60 * 1000);
+if (webhookRetryTimer.unref) webhookRetryTimer.unref();
+
+process.on("SIGTERM", async () => {
+  await pool.end();
+  process.exit(0);
+});));
+  if(req.method==="POST"&&workshopReceivedMatch){
+    if(!canAssign){sendJson(res,403,{ok:false,error:"دسترسی ندارید."});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),note=String(d.note||"").trim();
+    if(note.length>1000){sendJson(res,400,{ok:false,error:"توضیح بیش از حد طولانی است."});return true;}
+    const q=await pool.query("UPDATE service_requests SET workshop_received_at=COALESCE(workshop_received_at,NOW()),workshop_note=$2,updated_at=NOW() WHERE id=$1 AND fulfillment_type='workshop_dropoff' RETURNING tracking_code,customer_id",[workshopReceivedMatch[1],note]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:"درخواست تحویل کارگاه پیدا نشد."});return true;}
+    const customer=await pool.query("SELECT phone,full_name FROM customers WHERE id=$1",[q.rows[0].customer_id]);
+    if(customer.rowCount){
+      await createCustomerNotification(q.rows[0].customer_id,Number(workshopReceivedMatch[1]),"دستگاه به کارگاه تحویل شد",`دستگاه مربوط به درخواست ${q.rows[0].tracking_code} دریافت شد و برای بررسی فنی آماده است. ${note}`,"workshop_received");
+    }
+    await audit("workshop_device_received","service_request",Number(workshopReceivedMatch[1]),{trackingCode:q.rows[0].tracking_code,note});
+    sendJson(res,200,{ok:true,message:"دریافت دستگاه در کارگاه ثبت شد."});return true;
+  }
+  const assignMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/assign
+  if(req.method==="POST"&&assignMatch){
+    if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
+    const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
+    const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
+    if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
+    const request=await pool.query("SELECT id,tracking_code,fulfillment_type,workshop_received_at,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
+    if(!request.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    if(request.rows[0].fulfillment_type==="workshop_dropoff"&&!request.rows[0].workshop_received_at){sendJson(res,409,{ok:false,error:'ابتدا دریافت دستگاه در کارگاه را ثبت کنید.'});return true;}
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff"&&(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end)){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
+    const bufferQ=await pool.query("SELECT COALESCE((setting_value #>> '{}')::int,60) AS minutes FROM app_settings WHERE setting_key='technician_travel_buffer_minutes'");
+    const bufferMinutes=Number(bufferQ.rows[0]?.minutes||60);
+    const conflict=request.rows[0].fulfillment_type==="workshop_dropoff"?{rowCount:0}:await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
+      AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
+      AND estimated_visit_start < $4::timestamptz + make_interval(mins => $5)
+      AND estimated_visit_end > $3::timestamptz - make_interval(mins => $5) LIMIT 1`,
+      [staffId,assignMatch[1],request.rows[0].estimated_visit_start,request.rows[0].estimated_visit_end,bufferMinutes]);
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'برنامه این سرویس‌کار با مأموریت دیگر یا زمان رفت‌وآمد تداخل دارد.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff") await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+      VALUES($1,$2,'pending',NULL,NULL,'',NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
+      response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW()`,[assignMatch[1],staffId]);
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_assigned',$3,$4)",
+      [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد",request.rows[0].fulfillment_type==="workshop_dropoff"?"دستگاه تحویل‌شده به کارگاه برای انجام تعمیر به شما ارجاع شد.":"لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
+    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,fulfillmentType:request.rows[0].fulfillment_type,travelBufferMinutes:bufferMinutes});
+    sendJson(res,200,{ok:true,message:'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.'});return true;
+  }
+  const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
+  if(req.method==="GET"&&historyMatch){
+    if(admin.role==='technician'){
+      const owned=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[historyMatch[1],admin.id]);
+      if(!owned.rowCount){sendJson(res,403,{ok:false,error:'به سوابق این درخواست دسترسی ندارید.'});return true;}
+    }
+    const q=await pool.query(`SELECT h.old_status,h.new_status,h.note,h.created_at,u.full_name AS changed_by
+      FROM request_status_history h LEFT JOIN users u ON u.id=h.changed_by
+      WHERE h.request_id=$1 ORDER BY h.created_at DESC LIMIT 100`,[historyMatch[1]]);
+    sendJson(res,200,{ok:true,history:q.rows});return true;
+  }
+  const adminAttachmentMatch=pathName.match(new RegExp("(?:/api)?/v1/admin/attachments/([0-9a-f-]{36})$","i"));
+  if(req.method==="GET"&&adminAttachmentMatch){
+    const q=await pool.query("SELECT request_id,original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});return true;}
+    if(admin.role==="technician"){
+      const own=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[q.rows[0].request_id,admin.id]);
+      if(!own.rowCount){sendJson(res,403,{ok:false,error:"به پیوست این درخواست دسترسی ندارید."});return true;}
+    }
+    const file=q.rows[0],filePath=path.join(uploadDir,file.storage_name);
+    if(!fs.existsSync(filePath)){sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});return true;}
+    res.writeHead(200,{"content-type":file.mime_type,"content-length":file.size_bytes,
+      "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+      "cache-control":"private, no-store","x-content-type-options":"nosniff"});
+    fs.createReadStream(filePath).pipe(res);return true;
+  }
+  const statusMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/status$"));
+  if(req.method==="POST"&&statusMatch){
+    const d=JSON.parse(await readBody(req)||"{}"),allowed=["pending","approved","in_progress","completed","cancelled"];
+    
+    if(admin.role==='technician'&&!['in_progress','completed'].includes(d.status)){sendJson(res,403,{ok:false,error:'سرویس‌کار فقط می‌تواند وضعیت کار ارجاع‌شده را تغییر دهد.'});return true;}
+    if(!allowed.includes(d.status)){sendJson(res,400,{ok:false,error:"وضعیت معتبر نیست."});return true;}
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      const old=await client.query("SELECT status,assigned_to_user_id,tracking_code FROM service_requests WHERE id=$1 FOR UPDATE",[statusMatch[1]]);
+      if(!old.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"درخواست پیدا نشد."});return true;}
+      if(admin.role==='technician'&&String(old.rows[0].assigned_to_user_id)!==String(admin.id)){await client.query('ROLLBACK');sendJson(res,403,{ok:false,error:'این درخواست به شما ارجاع نشده است.'});return true;}
+      await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[statusMatch[1],d.status]);
+      await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
+        [statusMatch[1],old.rows[0].status,d.status,admin.id,String(d.note||"تغییر از پنل مدیریت").slice(0,1000)]);
+      await client.query("COMMIT");
+      if(old.rows[0].status!==d.status){
+        const info=await pool.query("SELECT r.customer_id,c.phone,c.full_name FROM service_requests r JOIN customers c ON c.id=r.customer_id WHERE r.id=$1",[statusMatch[1]]);
+        if(info.rowCount){
+          const statusNames={pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"};
+          await createCustomerNotification(info.rows[0].customer_id,Number(statusMatch[1]),"وضعیت درخواست تغییر کرد",`وضعیت درخواست ${old.rows[0].tracking_code} به «${statusNames[d.status]}» تغییر کرد.`,"status_changed");
+          if(d.status==="approved")sendTemplatedSms(info.rows[0].phone,"approved",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else if(d.status==="cancelled")sendTemplatedSms(info.rows[0].phone,"rejected",{trackingCode:old.rows[0].tracking_code,name:info.rows[0].full_name,note:String(d.note||"")},Number(statusMatch[1])).catch(()=>{});
+          else sendTemplatedSms(info.rows[0].phone,"status",{trackingCode:old.rows[0].tracking_code,status:statusNames[d.status]},Number(statusMatch[1])).catch(()=>{});
+        }
+      }
+      await audit('request_status_changed','service_request',Number(statusMatch[1]),{oldStatus:old.rows[0].status,newStatus:d.status,note:String(d.note||'').slice(0,1000),trackingCode:old.rows[0].tracking_code});
+      sendJson(res,200,{ok:true});return true;
+    }catch(e){await client.query("ROLLBACK");console.error("Status update:",e.message);sendJson(res,500,{ok:false,error:"تغییر وضعیت انجام نشد."});return true;}
+    finally{client.release();}
+  }
+  const scheduleMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/schedule$"));
+  if(req.method==="POST"&&scheduleMatch){
+    if(!canSchedule){sendJson(res,403,{ok:false,error:'سرویس‌کار اجازه تغییر زمان‌بندی را ندارد.'});return true;}
+    const d=JSON.parse(await readBody(req)||"{}"),start=d.visitStart?new Date(d.visitStart):null,end=d.visitEnd?new Date(d.visitEnd):null,done=d.completion?new Date(d.completion):null;
+    if((start&&!Number.isFinite(start.getTime()))||(end&&!Number.isFinite(end.getTime()))||(done&&!Number.isFinite(done.getTime()))||
+      (start&&end&&end<=start)||(done&&start&&done<start)||String(d.duration||"").length>80||String(d.note||"").length>1000){
+      sendJson(res,400,{ok:false,error:"زمان‌بندی معتبر نیست."});return true;
+    }
+    const q=await pool.query(`UPDATE service_requests SET estimated_visit_start=$2,estimated_visit_end=$3,
+      estimated_duration=$4,estimated_completion=$5,schedule_note=$6,schedule_approved_at=NULL,schedule_approved_by=NULL,
+      schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,updated_at=NOW()
+      WHERE id=$1 RETURNING tracking_code,assigned_to_user_id`,[scheduleMatch[1],start,end,String(d.duration||""),done,String(d.note||"")]);
+    if(q.rowCount&&q.rows[0].assigned_to_user_id){
+      await pool.query("UPDATE technician_schedule_responses SET response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW() WHERE request_id=$1 AND technician_id=$2",[scheduleMatch[1],q.rows[0].assigned_to_user_id]);
+      await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_schedule_changed',$3,$4)",
+        [q.rows[0].assigned_to_user_id,scheduleMatch[1],"زمان مأموریت تغییر کرد","زمان جدید را بررسی و دوباره تأیید کنید."]);
+    }
+    if(q.rowCount)await audit('request_schedule_updated','service_request',Number(scheduleMatch[1]),{trackingCode:q.rows[0].tracking_code});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),trackingCode:q.rows[0]?.tracking_code});return true;
+  }
+  if(admin.role!=='owner'&&admin.role!=='admin'&&(pathName.includes('/admin/services')||pathName.includes('/admin/prices'))){sendJson(res,403,{ok:false,error:'به مدیریت خدمات و قیمت‌ها دسترسی ندارید.'});return true;}
+  const serviceImageUploadMatch=pathName.match(new RegExp("/admin/services/([0-9]+)/image$"));
+  if(req.method==="POST"&&serviceImageUploadMatch){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تصویر خدمات را تغییر دهد."});return true;}
+    let file;
+    try{
+      await receiveServiceImage(req,res);file=req.file;
+      if(!file||!String(file.mimetype||"").startsWith("image/")){if(file)try{fs.unlinkSync(file.path)}catch{};sendJson(res,400,{ok:false,error:"یک فایل تصویر معتبر انتخاب کنید."});return true;}
+      const serviceId=serviceImageUploadMatch[1];
+      const exists=await pool.query("SELECT id FROM services WHERE id=$1",[serviceId]);
+      if(!exists.rowCount){fs.unlinkSync(file.path);sendJson(res,404,{ok:false,error:"خدمت پیدا نشد."});return true;}
+      const images=readServiceImageMap(),old=images[String(serviceId)];
+      images[String(serviceId)]={file:file.filename,mime:file.mimetype,originalName:String(file.originalname||"").slice(0,180),updatedAt:new Date().toISOString()};
+      writeServiceImageMap(images);
+      if(old&&old.file&&old.file!==file.filename)try{fs.unlinkSync(path.join(uploadDir,old.file))}catch{}
+      await audit("service_image_replaced","service",Number(serviceId),{file:file.filename});
+      sendJson(res,200,{ok:true,imageUrl:"/api/v1/service-images/"+serviceId+"?v="+encodeURIComponent(file.filename)});return true;
+    }catch(err){if(file)try{fs.unlinkSync(file.path)}catch{};console.error("Service image upload:",err.message);sendJson(res,400,{ok:false,error:err.message||"بارگذاری تصویر انجام نشد."});return true;}
+  }
+  const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
+  if(req.method==="POST"&&serviceUpdateMatch){
+    const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+      const cols=new Set(meta.rows.map(x=>x.column_name));
+      if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"تغییر وضعیت این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال وجود ندارد."});return true;}
+      const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceUpdateMatch[1]]);
+      if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
+    const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
+    if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){sendJson(res,400,{ok:false,error:"اطلاعات خدمت معتبر نیست."});return true;}
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    const candidates=[["title_fa",fa],["title",fa],["name",fa],["service_name",fa],["service_title",fa],["label",fa],["title_en",en],["name_en",en],["service_name_en",en],["description_fa",desc],["description",desc],["details",desc],["is_active",d.isActive!==false]];
+    const chosen=[];for(const [col,val] of candidates){if(cols.has(col)&&!chosen.some(x=>x[0]===col))chosen.push([col,val]);}
+    if(!chosen.length){sendJson(res,400,{ok:false,error:"فیلدی برای ویرایش خدمت پیدا نشد."});return true;}
+    const sets=chosen.map((x,i)=>String.fromCharCode(34)+x[0]+String.fromCharCode(34)+"=$"+(i+1)).join(",");
+    const vals=chosen.map(x=>x[1]);vals.push(serviceUpdateMatch[1]);
+    const q=await pool.query("UPDATE services SET "+sets+" WHERE id=$"+vals.length+" RETURNING id",vals);
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  const serviceDeleteMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
+  if(req.method==="POST"&&serviceDeleteMatch){
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    if(!cols.has("is_active")){sendJson(res,409,{ok:false,error:"حذف امن این خدمت ممکن نیست؛ ستون وضعیت فعال/غیرفعال در جدول خدمات وجود ندارد."});return true;}
+    const q=await pool.query("UPDATE services SET is_active=NOT COALESCE(is_active,FALSE) WHERE id=$1 RETURNING id,is_active",[serviceDeleteMatch[1]]);
+    if(q.rowCount)await audit("service_visibility_changed","service",Number(serviceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/services")){
+    const d=JSON.parse(await readBody(req)||"{}");
+    const fa=String(d.titleFa||"").trim(),en=String(d.titleEn||"").trim(),desc=String(d.descriptionFa||"").trim();
+    if(fa.length<2||fa.length>200||en.length>200||desc.length>2000){
+      sendJson(res,400,{ok:false,error:"عنوان فارسی خدمت الزامی است."});return true;
+    }
+    const meta=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'");
+    const cols=new Set(meta.rows.map(x=>x.column_name));
+    const candidates=[["title_fa",fa],["title",fa],["name",fa],["service_name",fa],["service_title",fa],["label",fa],
+      ["title_en",en],["name_en",en],["service_name_en",en],["description_fa",desc],["description",desc],["details",desc],["is_active",true]];
+    const chosen=[],values=[];
+    for(const [col,val] of candidates){if(cols.has(col)&&!chosen.some(x=>x[0]===col)){chosen.push([col,val]);values.push(val);}}
+    if(!chosen.some(x=>["title_fa","title","name","service_name","service_title","label"].includes(x[0]))){
+      sendJson(res,500,{ok:false,error:"ساختار جدول خدمات نیاز به بررسی مدیر فنی دارد."});return true;
+    }
+    const names=chosen.map(x=>'"'+x[0]+'"').join(",");
+    const params=values.map((_,i)=>"$"+(i+1)).join(",");
+    const q=await pool.query("INSERT INTO services("+names+") VALUES("+params+") RETURNING id",values);
+    sendJson(res,201,{ok:true,serviceId:q.rows[0].id});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/services")){
+    const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
+    sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
+  }
+  const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="POST"&&priceUpdateMatch){
+    const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="toggle"){
+      const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceUpdateMatch[1]]);
+      if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceUpdateMatch[1]),{isActive:q.rows[0].is_active});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+    }
+    const title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
+    const max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query(
+      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,is_active=COALESCE($7,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
+      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
+    );
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
+  }
+  const priceDeleteMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
+  if(req.method==="POST"&&priceDeleteMatch){
+    const q=await pool.query("UPDATE service_prices SET is_active=NOT is_active,updated_at=NOW() WHERE id=$1 RETURNING id,is_active",[priceDeleteMatch[1]]);
+    if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceDeleteMatch[1]),{isActive:q.rows[0].is_active});
+    sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/prices")){
+    const q=await pool.query("SELECT * FROM service_prices ORDER BY updated_at DESC");
+    sendJson(res,200,{ok:true,prices:q.rows});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/prices")){
+    const d=JSON.parse(await readBody(req)||"{}"),title=String(d.itemTitle||"").trim();
+    const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice),max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
+    if(!Number.isInteger(Number(d.serviceId))||!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+      (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
+      sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
+    }
+    const q=await pool.query("INSERT INTO service_prices(service_id,item_title,min_price,max_price,currency,note) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
+      [Number(d.serviceId),title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]);
+    sendJson(res,201,{ok:true,price:q.rows[0]});return true;
+  }
+  sendJson(res,404,{ok:false,error:"مسیر مدیریت پیدا نشد."});return true;
+}
+
+async function handleTelegramUpdate(update) {
+  const message = update && update.message;
+  if (!message || !message.chat) return;
+  const chatId = String(message.chat.id);
+  const command = String(message.text || "").trim();
+  let role = chatId === String(OWNER_CHAT_ID || "") ? "owner" : null;
+  if (!role) {
+    const access = await pool.query(
+      "SELECT role FROM telegram_users WHERE chat_id=$1 AND is_active=TRUE LIMIT 1",
+      [chatId]
+    );
+    role = access.rows[0]?.role || null;
+  }
+  if (!role) {
+    await telegram("sendMessage", { chat_id: chatId, text: "این ربات خصوصی نوآوران سرویس است و شما هنوز دسترسی ندارید." });
+    return;
+  }
+  if (command === "/start" || command === "/help") {
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: "ربات نوآوران سرویس متصل است.\n/status - وضعیت اتصال\n/id - شناسه تلگرام\n/schedule - ثبت زمان مراجعه\n/users - فهرست کاربران (مالک)\n/adduser - افزودن کاربر (مالک)\n/removeuser - حذف دسترسی (مالک)\n/role - تغییر نقش (مالک)\n/adminsetup - ساخت کد پنل مدیریت (مالک)"
+    });
+  } else if (command === "/status") {
+    const result = await pool.query("SELECT COUNT(*)::int AS total FROM service_requests");
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: `اتصال برقرار است.\nتعداد درخواست‌های ثبت‌شده: ${result.rows[0].total}`
+    });
+  } else if (command === "/adminsetup" && role === "owner") {
+    const setupToken = crypto.randomBytes(24).toString("base64url");
+    const setupHash = crypto.createHash("sha256").update(setupToken).digest("hex");
+    await pool.query("INSERT INTO admin_setup_tokens(token_hash,expires_at) VALUES($1,NOW()+INTERVAL '15 minutes')",[setupHash]);
+    await telegram("sendMessage",{chat_id:chatId,text:`کد یک‌بارمصرف راه‌اندازی پنل مدیریت (اعتبار ۱۵ دقیقه):\n${setupToken}\n\nاین کد را محرمانه نگه دارید.`});
+  } else if (command === "/users" && role === "owner") {
+    const result = await pool.query("SELECT chat_id,display_name,role,is_active FROM telegram_users ORDER BY created_at DESC LIMIT 100");
+    const rows = result.rows.map(u => `${u.chat_id} — ${u.display_name || "بدون نام"} — ${u.role} — ${u.is_active ? "فعال" : "غیرفعال"}`);
+    await telegram("sendMessage", { chat_id: chatId, text: rows.length ? "کاربران ربات:\n" + rows.join("\n") : "هنوز کاربری اضافه نشده است." });
+  } else if (command.startsWith("/adduser ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length >= 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2],parts.slice(3).join(" ")] : null;
+    if (!m) await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /adduser شناسه admin|technician|viewer نام" });
+    else {
+      await pool.query(`INSERT INTO telegram_users(chat_id,display_name,role,is_active)
+        VALUES($1,$2,$3,TRUE) ON CONFLICT(chat_id) DO UPDATE
+        SET display_name=EXCLUDED.display_name,role=EXCLUDED.role,is_active=TRUE`,
+        [m[1],m[3].slice(0,150)||null,m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: `دسترسی ${m[1]} با نقش ${m[2]} فعال شد.` });
+    }
+  } else if (command.startsWith("/removeuser ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length === 2 && /^-?\d+$/.test(parts[1]) ? [command,parts[1]] : null;
+    if (!m || m[1] === chatId || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "شناسه کاربر معتبر نیست یا حذف مالک مجاز نیست." });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET is_active=FALSE WHERE chat_id=$1 RETURNING chat_id",[m[1]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `دسترسی ${m[1]} غیرفعال شد.` : "کاربر پیدا نشد." });
+    }
+  } else if (command.startsWith("/role ") && role === "owner") {
+    const parts = command.split(/\s+/); const m = parts.length === 3 && /^-?\d+$/.test(parts[1]) && ["admin","technician","viewer"].includes(parts[2]) ? [command,parts[1],parts[2]] : null;
+    if (!m || m[1] === String(OWNER_CHAT_ID)) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت: /role شناسه admin|technician|viewer" });
+    } else {
+      const result = await pool.query("UPDATE telegram_users SET role=$2 WHERE chat_id=$1 AND is_active=TRUE RETURNING chat_id",[m[1],m[2]]);
+      await telegram("sendMessage", { chat_id: chatId, text: result.rowCount ? `نقش ${m[1]} به ${m[2]} تغییر کرد.` : "کاربر فعال پیدا نشد." });
+    }
+  } else if (command === "/id") {
+    await telegram("sendMessage", { chat_id: chatId, text: `شناسه تلگرام شما: ${chatId}` });
+  } else if (command.startsWith("/schedule ") && ["owner","admin","technician"].includes(role)) {
+    const parts = command.match(/^\/schedule\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/);
+    if (!parts) {
+      await telegram("sendMessage", { chat_id: chatId, text: "فرمت زمان‌بندی (تاریخ‌ها با منطقه زمانی +03:30):\n/schedule شناسه شروع‌مراجعه پایان‌مراجعه مدت زمان‌اتمام توضیح\nنمونه:\n/schedule 25 2026-12-01T10:00:00+03:30 2026-12-01T12:00:00+03:30 2-3ساعت 2026-12-01T18:00:00+03:30 نیاز به بررسی قطعه دارد" });
+      return;
+    }
+    const [, requestId, visitStart, visitEnd, duration, completion, note] = parts;
+    const startDate = new Date(visitStart);
+    const endDate = new Date(visitEnd);
+    const completionDate = new Date(completion);
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) ||
+        !Number.isFinite(completionDate.getTime()) || endDate <= startDate ||
+        completionDate < startDate || duration.length > 80 || note.length > 1000) {
+      await telegram("sendMessage", { chat_id: chatId, text: "تاریخ‌ها یا اطلاعات زمان‌بندی معتبر نیستند." });
+      return;
+    }
+    const updated = await pool.query(
+      `UPDATE service_requests
+       SET estimated_visit_start=$2, estimated_visit_end=$3,
+           estimated_duration=$4, estimated_completion=$5,
+           schedule_note=$6, updated_at=NOW()
+       WHERE id=$1
+       RETURNING tracking_code`,
+      [requestId, startDate, endDate, duration, completionDate, note]
+    );
+    await telegram("sendMessage", {
+      chat_id: chatId,
+      text: updated.rowCount
+        ? `زمان‌بندی درخواست ${updated.rows[0].tracking_code} ثبت شد.\nمراجعه: ${visitStart} تا ${visitEnd}\nمدت تخمینی: ${duration}\nاتمام تقریبی: ${completion}\nتوضیح: ${note}`
+        : "درخواستی با این شناسه پیدا نشد."
+    });
+  } else {
+    await telegram("sendMessage", { chat_id: chatId, text: "دستور شناخته نشد. /help" });
+  }
+}
+
+function receiveAttachments(req, res) {
+  return new Promise((resolve, reject) => {
+    upload.array("attachments", 5)(req, res, err => err ? reject(err) : resolve());
+  });
+}
+
+async function createRequest(req, res) {
+  if (!requestOriginAllowed(req)) return sendJson(res,403,{ok:false,error:"Origin not allowed."});
+  if (!checkRateLimit(req,"public-request",10,60*60*1000)) return sendJson(res,429,{ok:false,error:"تعداد درخواست‌ها زیاد است. یک ساعت بعد دوباره تلاش کنید."});
+  let files = [];
+  let client;
+  try {
+    const contentType = String(req.headers["content-type"] || "");
+    let data;
+    if (contentType.includes("multipart/form-data")) {
+      await receiveAttachments(req, res);
+      files = req.files || [];
+      data = req.body || {};
+    } else {
+      data = JSON.parse(await readBody(req) || "{}");
+    }
+
+    const name = String(data.name || "").trim();
+    const phone = String(data.phone || "").trim();
+    const service = String(data.service || "").trim();
+    const city = String(data.city || "").trim();
+    const description = String(data.description || "").trim();
+    const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
+    const address = String(data.address || "").trim();
+
+    if (name.length < 2 || phone.length < 7 || !service) {
+      throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
+    }
+    if (name.length > 150 || phone.length > 30 || service.length > 200 ||
+        city.length > 100 || address.length > 500 || description.length > 5000) {
+      throw new Error("طول یکی از فیلدها بیش از حد مجاز است.");
+    }
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    // Keep the existing normalized customer/request schema intact.
+    const signedInCustomer = await authenticateCustomer(req);
+    let customerId;
+    if (signedInCustomer) {
+      const updatedCustomer = await client.query(
+        "UPDATE customers SET full_name=$1, city=$2, address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$4 RETURNING id",
+        [name, city || "", address, signedInCustomer.customer_id]
+      );
+      if (!updatedCustomer.rowCount) throw new Error("حساب مشتری پیدا نشد.");
+      customerId = updatedCustomer.rows[0].id;
+    } else {
+      const customerResult = await client.query(
+        `INSERT INTO customers(full_name, phone, city, address)
+         VALUES($1, $2, $3, $4)
+         RETURNING id`,
+        [name, phone, city || "", address]
+      );
+      customerId = customerResult.rows[0].id;
+    }
+
+    // Service is optional in the database; the public form may contain
+    // a service label that has not yet been seeded into the services table.
+    const serviceColumnsResult = await client.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='services'"
+    );
+    const availableServiceColumns = new Set(serviceColumnsResult.rows.map(row => row.column_name));
+    const serviceLabelColumn = ["title_fa", "title", "name", "service_name", "service_title", "label"]
+      .find(column => availableServiceColumns.has(column));
+    let serviceId = null;
+    if (serviceLabelColumn) {
+      const serviceResult = await client.query(
+        `SELECT id FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+        [service]
+      );
+      serviceId = serviceResult.rowCount ? serviceResult.rows[0].id : null;
+    }
+
+    const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const requestResult = await client.query(
+      `INSERT INTO service_requests
+         (tracking_code, customer_id, service_id, description, status, fulfillment_type)
+       VALUES($1, $2, $3, $4, 'pending', $5)
+       RETURNING id, tracking_code, created_at`,
+      [trackingCode, customerId, serviceId, description || null, fulfillmentType]
+    );
+    const request = requestResult.rows[0];
+
+    // Record the initial state when the history table is available.
+    await client.query(
+      `INSERT INTO request_status_history(request_id, old_status, new_status, note)
+       VALUES($1, NULL, 'pending', 'ثبت درخواست از طریق وب‌سایت')`,
+      [request.id]
+    );
+
+    const attachments = [];
+    for (const file of files) {
+      const attachmentId = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO request_attachments
+          (id, request_id, original_name, mime_type, size_bytes, storage_name)
+         VALUES($1, $2, $3, $4, $5, $6)`,
+        [
+          attachmentId,
+          request.id,
+          path.basename(file.originalname).slice(0, 255),
+          file.mimetype,
+          file.size,
+          file.filename
+        ]
+      );
+      attachments.push({
+        id: attachmentId,
+        name: path.basename(file.originalname),
+        type: file.mimetype,
+        url: `${PUBLIC_BASE_URL}/api/v1/attachments/${attachmentId}`
+      });
+    }
+
+    await client.query("COMMIT");
+
+    try {
+      await createStaffNotifications(request.id,"درخواست جدید ثبت شد",`درخواست ${request.tracking_code} از ${name} برای خدمت «${service}» ثبت شد.`,"new_request");
+      const staffPhones=await pool.query(`SELECT DISTINCT u.phone FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+        WHERE u.is_active=TRUE AND u.phone IS NOT NULL AND r.name IN ('owner','admin')`);
+      for(const staff of staffPhones.rows) sendTemplatedSms(staff.phone,"new_request",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+    } catch(notificationError) { console.error("Staff notification creation failed:",notificationError.message); }
+    sendTemplatedSms(phone,"received",{trackingCode:request.tracking_code,name,service},request.id).catch(()=>{});
+
+    if (BOT_TOKEN && OWNER_CHAT_ID) {
+      const message =
+        `🔔 درخواست جدید نوآوران سرویس\n\nکد پیگیری: ${request.tracking_code}\nشماره داخلی: #${request.id}\nنام: ${name}\nتلفن: ${phone}\nخدمت: ${service}\nشهر: ${city || "—"}\nشرح: ${description || "—"}\nپیوست‌ها: ${attachments.length}\n${attachments.map((a, i) => `${i + 1}. ${a.name}: ${a.url}`).join("\n")}\nزمان: ${request.created_at.toISOString()}`;
+      telegram("sendMessage", {
+        chat_id: OWNER_CHAT_ID,
+        text: message,
+        disable_web_page_preview: true
+      }).catch(err => console.error("Telegram notification failed:", err.message));
+    }
+
+    return sendJson(res, 201, {
+      ok: true,
+      request: {
+        id: request.id,
+        trackingCode: request.tracking_code,
+        createdAt: request.created_at,
+        attachments
+      },
+      message: "درخواست شما با موفقیت ثبت شد."
+    });
+  } catch (err) {
+    if (client) {
+      try { await client.query("ROLLBACK"); } catch {}
+    }
+    for (const file of (files.length ? files : (req.files || []))) {
+      try { fs.unlinkSync(file.path); } catch {}
+    }
+    console.error("Request creation failed:", err.message);
+    const status = err instanceof multer.MulterError ? 413 :
+      (err.message === "Request body too large" ? 413 : 400);
+    return sendJson(res, status, {
+      ok: false,
+      error: err.message || "ثبت درخواست انجام نشد."
+    });
+  } finally {
+    if (client) client.release();
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const pathName = url.pathname.replace(/\/+$/, "") || "/";
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "access-control-allow-origin": PUBLIC_BASE_URL,
+      "vary": "Origin",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-headers": "content-type,x-telegram-bot-api-secret-token",
+      "access-control-max-age": "600"
+    });
+    return res.end();
+  }
+
+  if (req.method === "GET" &&
+      (pathName === "/" || pathName.endsWith("/api") || pathName.endsWith("/health"))) {
+    let database = "not_checked";
+    let schemaReady = false;
+    try {
+      await pool.query("SELECT 1");
+      database = "connected";
+      const schema = await pool.query(
+        `SELECT
+          to_regclass('public.services') IS NOT NULL AS services,
+          to_regclass('public.service_requests') IS NOT NULL AS service_requests,
+          to_regclass('public.request_attachments') IS NOT NULL AS request_attachments,
+          to_regclass('public.customer_accounts') IS NOT NULL AS customer_accounts,
+          to_regclass('public.admin_setup_tokens') IS NOT NULL AS admin_setup_tokens,
+          to_regclass('public.auth_sessions') IS NOT NULL AS auth_sessions,
+          to_regclass('public.admin_sessions') IS NOT NULL AS admin_sessions,
+          to_regclass('public.notifications') IS NOT NULL AS notifications,
+          to_regclass('public.sms_settings') IS NOT NULL AS sms_settings,
+          to_regclass('public.sms_logs') IS NOT NULL AS sms_logs,
+          to_regclass('public.technician_specialties') IS NOT NULL AS technician_specialties,
+          to_regclass('public.technician_availability') IS NOT NULL AS technician_availability,
+          to_regclass('public.technician_schedule_responses') IS NOT NULL AS technician_schedule_responses,
+          to_regclass('public.technician_job_reports') IS NOT NULL AS technician_job_reports,
+          to_regclass('public.app_settings') IS NOT NULL AS app_settings`
+      );
+      const checks = schema.rows[0] || {};
+      schemaReady = Object.values(checks).every(Boolean);
+      return sendJson(res,200,{
+        ok:true,service:"Noavaran Service API",database,schemaReady,
+        schemaChecks:checks,
+        initialization:databaseInitialized?"complete":(databaseInitError?"failed":"running"),
+        initializationError:databaseInitError,
+        telegramConfigured:Boolean(BOT_TOKEN && OWNER_CHAT_ID)
+      });
+    } catch {
+      database = "disconnected";
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      service: "Noavaran Service API",
+      database,
+      schemaReady,
+      telegramConfigured: Boolean(BOT_TOKEN && OWNER_CHAT_ID)
+    });
+  }
+
+  const publicServiceImageMatch=pathName.match(/\/v1\/service-images\/([0-9]+)$/);
+  if(req.method==="GET"&&publicServiceImageMatch){
+    const entry=readServiceImageMap()[publicServiceImageMatch[1]];
+    if(!entry||!entry.file){res.writeHead(404,{"cache-control":"no-store"});return res.end("Not found");}
+    const filePath=path.join(uploadDir,entry.file);
+    if(!fs.existsSync(filePath)){res.writeHead(404);return res.end("Not found");}
+    res.writeHead(200,{"content-type":entry.mime||"image/webp","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"});
+    return fs.createReadStream(filePath).pipe(res);
+  }
+
+  if (req.method==="GET" && pathName.endsWith("/v1/services")) {
+    try {
+      const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s WHERE COALESCE((to_jsonb(s)->>'is_active')::boolean,TRUE)=TRUE ORDER BY id");
+      const images=readServiceImageMap();
+      return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
+    } catch(err) {
+      console.error("Public services failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت خدمات انجام نشد."});
+    }
+  }
+  if (req.method==="GET" && pathName.endsWith("/v1/prices")) {
+    try {
+      const result=await pool.query(`SELECT p.id,p.service_id,p.item_title,p.min_price,p.max_price,p.currency,p.note,
+        COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title
+        FROM service_prices p LEFT JOIN services s ON s.id=p.service_id
+        WHERE COALESCE(p.is_active,TRUE)=TRUE ORDER BY p.updated_at DESC`);
+      return sendJson(res,200,{ok:true,prices:result.rows});
+    } catch(err) {
+      console.error("Public prices failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت قیمت‌ها انجام نشد."});
+    }
+  }
+
+  try {
+    if (await handleTechnicianRoutes(req,res,pathName)) return;
+    if (await handleAdminRoutes(req, res, pathName)) return;
+    if (await handleCustomerAuth(req, res, pathName)) return;
+  } catch (err) {
+    console.error("Customer API failed:", err.message);
+    return sendJson(res, 500, { ok: false, error: "خطای داخلی سرور." });
+  }
+
+  // cPanel Passenger may strip the /api mount prefix, so match both forms.
+  const attachmentMatch = pathName.match(new RegExp("(?:/api)?/v1/attachments/([0-9a-f-]{36})$","i"));
+  if (req.method === "GET" && attachmentMatch) {
+    try {
+      const customer = await authenticateCustomer(req);
+      if (!customer) return sendJson(res,401,{ok:false,error:"برای دریافت فایل وارد حساب کاربری شوید."});
+      const result = await pool.query(
+        `SELECT a.original_name,a.mime_type,a.size_bytes,a.storage_name
+         FROM request_attachments a
+         JOIN service_requests r ON r.id=a.request_id
+         WHERE a.id=$1 AND r.customer_id=$2 LIMIT 1`,
+        [attachmentMatch[1],customer.customer_id]
+      );
+      if (!result.rowCount) return sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});
+      const file=result.rows[0],filePath=path.join(uploadDir,file.storage_name);
+      if (!fs.existsSync(filePath)) return sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});
+      res.writeHead(200,{
+        "content-type":file.mime_type,
+        "content-length":file.size_bytes,
+        "content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`,
+        "cache-control":"private, no-store",
+        "x-content-type-options":"nosniff",
+        "access-control-allow-origin":PUBLIC_BASE_URL,
+        "vary":"Origin"
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    } catch(err) {
+      console.error("Attachment download failed:",err.message);
+      return sendJson(res,500,{ok:false,error:"دریافت فایل انجام نشد."});
+    }
+  }
+
+  if (req.method === "POST" &&
+      (pathName.endsWith("/api/v1/requests") || pathName.endsWith("/v1/requests"))) {
+    return createRequest(req, res);
+  }
+
+  if (req.method === "POST" && pathName.endsWith("/telegram/webhook")) {
+    if (!WEBHOOK_SECRET ||
+        req.headers["x-telegram-bot-api-secret-token"] !== WEBHOOK_SECRET) {
+      return sendJson(res, 403, { ok: false, error: "Forbidden" });
+    }
+    try {
+      const update = JSON.parse(await readBody(req) || "{}");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      handleTelegramUpdate(update).catch(err =>
+        console.error("Telegram update failed:", err.message)
+      );
+    } catch {
+      return sendJson(res, 400, { ok: false, error: "Invalid request" });
+    }
+    return;
+  }
+
+  return sendJson(res, 404, { ok: false, error: "Not found" });
+});
+
+async function configureTelegramWebhook() {
+  if (!BOT_TOKEN || !WEBHOOK_SECRET || !PUBLIC_BASE_URL || !databaseInitialized) return;
+  try {
+    await telegram("setMyCommands", {
+      commands: [
+        { command: "start", description: "شروع و نمایش راهنما" },
+        { command: "help", description: "راهنمای ربات" },
+        { command: "status", description: "وضعیت اتصال و تعداد درخواست‌ها" },
+        { command: "id", description: "نمایش شناسه تلگرام من" },
+        { command: "schedule", description: "راهنمای زمان‌بندی مراجعه" },
+        { command: "users", description: "فهرست کاربران (ویژه مالک)" },
+        { command: "adduser", description: "افزودن کاربر (ویژه مالک)" },
+        { command: "removeuser", description: "حذف دسترسی کاربر (ویژه مالک)" },
+        { command: "role", description: "تغییر نقش کاربر (ویژه مالک)" },
+        { command: "adminsetup", description: "کد ورود پنل مدیریت (ویژه مالک)" }
+      ]
+    });
+    await telegram("setChatMenuButton", { menu_button: { type: "commands" } });
+    await telegram("setWebhook", {
+      url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
+      secret_token: WEBHOOK_SECRET,
+      allowed_updates: ["message"]
+    });
+    const info = await telegram("getWebhookInfo");
+    console.log("TELEGRAM_WEBHOOK_CONFIGURED", JSON.stringify({
+      urlConfigured: Boolean(info.result && info.result.url),
+      pendingUpdates: info.result?.pending_update_count || 0,
+      lastErrorDate: info.result?.last_error_date || null,
+      lastErrorMessage: info.result?.last_error_message || null
+    }));
+  } catch (err) {
+    console.error("Telegram webhook setup failed:", err.message);
+  }
+}
+
+server.listen(PORT, "0.0.0.0", async () => {
+  console.log(`Noavaran Service API listening on port ${PORT}`);
+  try {
+    await initializeDatabase();
+    await configureTelegramWebhook();
+  } catch (err) {
+    databaseInitError = String(err.message || err).slice(0,500);
+    console.error("Startup initialization failed:", err.message);
+  }
+});
+
+// Retry webhook registration periodically so DNS/SSL recovery does not require
+// a manual Node application restart.
+const webhookRetryTimer = setInterval(() => {
+  configureTelegramWebhook().catch(err => console.error("Webhook retry failed:", err.message));
+}, 5 * 60 * 1000);
+if (webhookRetryTimer.unref) webhookRetryTimer.unref();
+
+process.on("SIGTERM", async () => {
+  await pool.end();
+  process.exit(0);
+});));
+  if(req.method==="POST"&&assignMatch){
+    if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
+    const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
+    const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
+    if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
+    const request=await pool.query("SELECT id,tracking_code,fulfillment_type,workshop_received_at,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
+    if(!request.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    if(request.rows[0].fulfillment_type==="workshop_dropoff"&&!request.rows[0].workshop_received_at){sendJson(res,409,{ok:false,error:'ابتدا دریافت دستگاه در کارگاه را ثبت کنید.'});return true;}
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff"&&(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end)){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
+    const bufferQ=await pool.query("SELECT COALESCE((setting_value #>> '{}')::int,60) AS minutes FROM app_settings WHERE setting_key='technician_travel_buffer_minutes'");
+    const bufferMinutes=Number(bufferQ.rows[0]?.minutes||60);
+    const conflict=request.rows[0].fulfillment_type==="workshop_dropoff"?{rowCount:0}:await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
+      AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
+      AND estimated_visit_start < $4::timestamptz + make_interval(mins => $5)
+      AND estimated_visit_end > $3::timestamptz - make_interval(mins => $5) LIMIT 1`,
+      [staffId,assignMatch[1],request.rows[0].estimated_visit_start,request.rows[0].estimated_visit_end,bufferMinutes]);
+    if(conflict.rowCount){sendJson(res,409,{ok:false,error:'برنامه این سرویس‌کار با مأموریت دیگر یا زمان رفت‌وآمد تداخل دارد.'});return true;}
+    const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
+    if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
+    if(request.rows[0].fulfillment_type!=="workshop_dropoff") await pool.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
+      VALUES($1,$2,'pending',NULL,NULL,'',NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
+      response_status='pending',proposed_start=NULL,proposed_end=NULL,note='',updated_at=NOW()`,[assignMatch[1],staffId]);
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_assigned',$3,$4)",
+      [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد",request.rows[0].fulfillment_type==="workshop_dropoff"?"دستگاه تحویل‌شده به کارگاه برای انجام تعمیر به شما ارجاع شد.":"لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
+    await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,fulfillmentType:request.rows[0].fulfillment_type,travelBufferMinutes:bufferMinutes});
     sendJson(res,200,{ok:true,message:'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.'});return true;
   }
   const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
