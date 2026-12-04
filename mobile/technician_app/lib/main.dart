@@ -106,12 +106,14 @@ class _TechnicianHomeState extends State<TechnicianHome> {
   Future<void> _report(Map<String, dynamic> job) async {
     final diagnosis = TextEditingController(), work = TextEditingController();
     final labor = TextEditingController(text: '0'), parts = TextEditingController(text: '0');
+    final usedParts = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('گزارش تعمیر'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: diagnosis, maxLines: 2, decoration: const InputDecoration(labelText: 'عیب‌یابی و تشخیص')),
         TextField(controller: work, maxLines: 3, decoration: const InputDecoration(labelText: 'کارهای انجام‌شده')),
         TextField(controller: labor, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'هزینه اجرت (ریال)')),
+        TextField(controller: usedParts, maxLines: 2, decoration: const InputDecoration(labelText: 'قطعات مصرفی (هر قطعه در یک خط)')),
         TextField(controller: parts, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'هزینه قطعات (ریال)')),
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
@@ -122,7 +124,8 @@ class _TechnicianHomeState extends State<TechnicianHome> {
     setState(() { loading = true; error = null; });
     try {
       await api.post('/technician/jobs/${job['id']}/report', {
-        'diagnosis': diagnosis.text, 'workDone': work.text, 'partsUsed': <dynamic>[],
+        'diagnosis': diagnosis.text, 'workDone': work.text,
+        'partsUsed': usedParts.text.split(RegExp(r'\\r?\\n')).map((x) => x.trim()).where((x) => x.isNotEmpty).map((x) => {'name': x, 'quantity': 1}).toList(),
         'laborCost': laborValue, 'partsCost': partsValue, 'totalCost': laborValue + partsValue,
       });
       await _loadJobs();
