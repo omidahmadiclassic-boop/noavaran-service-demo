@@ -39,7 +39,7 @@
 <button type="button" class="secondary" id="addBookingTimeRange">افزودن بازه زمانی</button>
 <hr>
 <h4>تاریخ‌های تعطیل کامل</h4>
-<div class="row"><div class="field"><label>انتخاب تاریخ</label><input id="bookingBlockedDate" type="date"></div><button type="button" class="secondary" id="addBookingBlockedDate">افزودن تاریخ تعطیل</button></div>
+<div class="row"><div class="field"><label>انتخاب تاریخ</label><input id="bookingBlockedDate" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۰۱"></div><button type="button" class="secondary" id="addBookingBlockedDate">افزودن تاریخ تعطیل</button></div>
 <div id="bookingBlockedDates" class="row" style="gap:8px;flex-wrap:wrap"></div>
 <hr>
 <button type="button" id="saveBookingAvailability">ذخیره محدودیت‌های رزرو</button>
@@ -110,7 +110,7 @@ function renderBookingTimeRanges(){
 function renderBookingBlockedDates(){
  const host=el("bookingBlockedDates");host.replaceChildren();
  bookingAvailabilityAdmin.blockedDates.forEach(dateValue=>{
-  const item=node("span",dateValue+" ");
+  const item=node("span",new Date(dateValue+"T12:00:00Z").toLocaleDateString("fa-IR-u-ca-persian",{timeZone:"Asia/Tehran"})+" ");
   item.style.cssText="display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid var(--line,#dce5e9);border-radius:9px";
   const remove=node("button","×");remove.type="button";remove.className="secondary";remove.style.padding="2px 8px";
   remove.addEventListener("click",()=>{bookingAvailabilityAdmin.blockedDates=bookingAvailabilityAdmin.blockedDates.filter(x=>x!==dateValue);renderBookingBlockedDates();});
@@ -125,8 +125,7 @@ async function loadBookingAvailabilityAdmin(){
 }
 el("addBookingTimeRange").addEventListener("click",()=>{bookingAvailabilityAdmin.blockedTimeRanges.push({start:"22:00",end:"09:00"});renderBookingTimeRanges();});
 el("addBookingBlockedDate").addEventListener("click",()=>{
- const value=el("bookingBlockedDate").value;
- if(!value){msg("ابتدا تاریخ را انتخاب کن.");return;}
+ const raw=latinDigits(el("bookingBlockedDate").value).trim();const parts=raw.match(/^(\\d{4})[\\/.-](\\d{1,2})[\\/.-](\\d{1,2})$/);if(!parts){msg("تاریخ را به شمسی و به شکل ۱۴۰۵/۰۹/۰۱ وارد کن.");return;}const jy=Number(parts[1]),jm=Number(parts[2]),jd=Number(parts[3]);if(jm<1||jm>12||jd<1||jd>(jm<=6?31:jm<=11?30:30)){msg("تاریخ شمسی معتبر نیست.");return;}const g=jalaliToGregorian(jy,jm,jd);const value=g.getUTCFullYear()+"-"+String(g.getUTCMonth()+1).padStart(2,"0")+"-"+String(g.getUTCDate()).padStart(2,"0");
  if(!bookingAvailabilityAdmin.blockedDates.includes(value))bookingAvailabilityAdmin.blockedDates.push(value);
  bookingAvailabilityAdmin.blockedDates.sort();el("bookingBlockedDate").value="";renderBookingBlockedDates();
 });
