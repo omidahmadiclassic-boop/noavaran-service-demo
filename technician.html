@@ -137,7 +137,7 @@ function renderJob(j){
    
    const saved=data.report||null;diagnosis.input.value=saved?.diagnosis||"";work.input.value=saved?.work_done||"";note.input.value=saved?.customer_note||"";
    const oldLines=Array.isArray(saved?.invoice_lines)?saved.invoice_lines:(typeof saved?.invoice_lines==="string"?JSON.parse(saved.invoice_lines||"[]"):[]);
-   if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
+   if(saved?.invoice_status==="draft")invoiceStatus.textContent="پیش‌نویس ذخیره‌شده؛ تغییرات شما خودکار ذخیره می‌شود.";\n   if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
    else if(saved?.invoice_status==="approved")invoiceStatus.textContent="فاکتور تأیید شده است.";
    else if(saved?.invoice_status==="rejected")invoiceStatus.textContent="فاکتور رد شده؛ اصلاح و ارسال مجدد لازم است.";
    if(saved?.invoice_status==="rejected"&&saved?.invoice_review_note)invoiceBox.append(node("p","توضیح مدیر: "+saved.invoice_review_note,"muted"));
@@ -173,7 +173,11 @@ function renderJob(j){
    if(!invoiceCatalog.length)invoiceStatus.textContent="برای این خدمت هنوز قلم قیمت ثبت نشده است؛ در صورت نیاز از گزینه افزودن قلم خارج از فهرست استفاده کنید.";else invoiceStatus.textContent="فقط اقلام قیمت‌گذاری‌شده مربوط به همین خدمت نمایش داده می‌شوند؛ برای جست‌وجو نام قلم را وارد کنید.";
    recalc();
  }catch(e){invoiceStatus.textContent=e.message;} })();
- form.addEventListener("submit",async e=>{e.preventDefault();const invoiceLines=[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({...(row.dataset.customTitle?{customTitle:row.dataset.customTitle,itemType:row.dataset.itemType}:{priceId:Number(row.dataset.priceId)}),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
+ let draftTimer=null,draftChain=Promise.resolve();
+ const collectDraftLines=()=>[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({...(row.dataset.customTitle?{customTitle:row.dataset.customTitle,itemType:row.dataset.itemType}:{priceId:Number(row.dataset.priceId)}),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
+ const scheduleDraftSave=()=>{if(["pending","approved"].includes(saved?.invoice_status))return;clearTimeout(draftTimer);invoiceStatus.textContent="در حال ذخیره پیش‌نویس...";draftTimer=setTimeout(()=>{const payload={diagnosis:diagnosis.input.value,workDone:work.input.value,customerNote:note.input.value,invoiceLines:collectDraftLines()};draftChain=draftChain.then(()=>api("/technician/jobs/"+j.id+"/draft",{method:"POST",body:JSON.stringify(payload)})).then(()=>{invoiceStatus.textContent="پیش‌نویس فاکتور ذخیره شد.";}).catch(err=>{invoiceStatus.textContent="ذخیره خودکار انجام نشد: "+err.message;});},650);};
+ form.addEventListener("input",scheduleDraftSave);form.addEventListener("change",scheduleDraftSave);
+ form.addEventListener("submit",async e=>{e.preventDefault();clearTimeout(draftTimer);await draftChain.catch(()=>{});const invoiceLines=[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({...(row.dataset.customTitle?{customTitle:row.dataset.customTitle,itemType:row.dataset.itemType}:{priceId:Number(row.dataset.priceId)}),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
    if(!invoiceLines.length){message("حداقل یک قلم از خدمات یا قطعات انجام‌شده را انتخاب کنید.");return;}
    submit.disabled=true;try{const result=await api("/technician/jobs/"+j.id+"/report",{method:"POST",body:JSON.stringify({diagnosis:diagnosis.input.value,workDone:work.input.value,customerNote:note.input.value,invoiceLines})});message(result.message||"فاکتور ارسال شد.",true);await loadJobs();}catch(x){message(x.message);}finally{submit.disabled=false;}
  });
