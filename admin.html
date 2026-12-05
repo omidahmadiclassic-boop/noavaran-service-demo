@@ -125,7 +125,7 @@ async function loadBookingAvailabilityAdmin(){
 }
 el("addBookingTimeRange").addEventListener("click",()=>{bookingAvailabilityAdmin.blockedTimeRanges.push({start:"22:00",end:"09:00"});renderBookingTimeRanges();});
 el("addBookingBlockedDate").addEventListener("click",()=>{
- const raw=latinDigits(el("bookingBlockedDate").value).trim();const parts=raw.match(/^(\\d{4})[\\/.-](\\d{1,2})[\\/.-](\\d{1,2})$/);if(!parts){msg("تاریخ را به شمسی و به شکل ۱۴۰۵/۰۹/۰۱ وارد کن.");return;}const jy=Number(parts[1]),jm=Number(parts[2]),jd=Number(parts[3]);if(jm<1||jm>12||jd<1||jd>(jm<=6?31:jm<=11?30:30)){msg("تاریخ شمسی معتبر نیست.");return;}const g=jalaliToGregorian(jy,jm,jd);const value=g.getUTCFullYear()+"-"+String(g.getUTCMonth()+1).padStart(2,"0")+"-"+String(g.getUTCDate()).padStart(2,"0");
+ const raw=latinDigits(el("bookingBlockedDate").value).trim();const parts=raw.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);if(!parts){msg("تاریخ را به شمسی و به شکل ۱۴۰۵/۰۹/۰۱ وارد کن.");return;}const jy=Number(parts[1]),jm=Number(parts[2]),jd=Number(parts[3]);if(jm<1||jm>12||jd<1||jd>(jm<=6?31:jm<=11?30:30)){msg("تاریخ شمسی معتبر نیست.");return;}const g=jalaliToGregorian(jy,jm,jd);const value=g.getUTCFullYear()+"-"+String(g.getUTCMonth()+1).padStart(2,"0")+"-"+String(g.getUTCDate()).padStart(2,"0");
  if(!bookingAvailabilityAdmin.blockedDates.includes(value))bookingAvailabilityAdmin.blockedDates.push(value);
  bookingAvailabilityAdmin.blockedDates.sort();el("bookingBlockedDate").value="";renderBookingBlockedDates();
 });
