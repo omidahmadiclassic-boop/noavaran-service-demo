@@ -82,12 +82,12 @@ function renderJob(j){
  const form=node("form",undefined,"grid");form.innerHTML="";
  const diagnosis=field("شرح عیب‌یابی","textarea"),work=field("اقدامات انجام‌شده","textarea"),note=field("توضیح برای مشتری","input");
  [diagnosis,work,note].forEach(x=>form.append(x.wrap));
- const invoiceBox=node("div","");invoiceBox.className="detail";invoiceBox.append(node("b","اقلام انجام‌شده و فاکتور"));
+ const invoiceBox=node("div","");invoiceBox.className="detail";invoiceBox.style.cssText="grid-column:1 / -1;width:100%;min-width:0";invoiceBox.append(node("b","اقلام انجام‌شده و فاکتور"));
  const invoiceStatus=node("p","در حال دریافت فهرست قیمت‌ها...","muted");invoiceBox.append(invoiceStatus);
- const itemsBox=node("div","");invoiceBox.append(itemsBox);
+ const itemsBox=node("div","");itemsBox.style.cssText="width:100%;min-width:0";invoiceBox.append(itemsBox);
  const totalText=node("p","جمع فاکتور: —");totalText.style.fontWeight="700";invoiceBox.append(totalText);
  form.append(invoiceBox);
- const submit=node("button","ارسال گزارش و فاکتور برای تأیید مدیر");submit.type="submit";const box=node("div");box.append(submit);form.append(box);
+ const submit=node("button","ارسال گزارش و فاکتور برای تأیید مدیر");submit.type="submit";const box=node("div");box.style.cssText="grid-column:1 / -1;width:100%;display:flex;justify-content:flex-end";box.append(submit);form.append(box);
  let invoiceCatalog=[];
  const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
  const recalc=()=>{let sum=0;itemsBox.querySelectorAll("[data-invoice-row]").forEach(row=>{const check=row.querySelector("[data-pick]");if(check.checked){const qty=Number(row.querySelector("[data-qty]").value||0),price=Number(row.querySelector("[data-unit]").value||0);sum+=qty*price;}});totalText.textContent="جمع فاکتور: "+money(sum);};
