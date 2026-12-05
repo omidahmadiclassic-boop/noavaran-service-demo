@@ -32,6 +32,7 @@
 <section id="tab-availability" class="card hidden">
 <h3>مدیریت روزها و ساعات قابل رزرو</h3>
 <p class="muted">این تنظیمات روی تقویم مشتری اعمال می‌شود و سرور نیز زمان‌های مسدودشده را هنگام ثبت درخواست کنترل می‌کند. ساعت‌ها بر اساس ساعت رسمی ایران هستند.</p>
+<div class="card" style="position:sticky;top:8px;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;margin:12px 0;border:2px solid #0d9488;background:var(--card,#fff)"><div><strong>ثبت نهایی تعطیلی‌ها</strong><div class="muted" style="font-size:13px">بعد از افزودن تاریخ یا تغییر ساعت‌ها، این دکمه را بزنید تا در سرور ذخیره شود.</div></div><button type="button" id="saveBookingAvailability" style="min-height:44px">تأیید و ذخیره تعطیلی‌ها</button></div>
 <h4>روزهای کاملاً غیرفعال</h4>
 <div class="grid" id="bookingWeekdays">
 <label><input type="checkbox" value="6"> شنبه</label>
@@ -44,15 +45,13 @@
 </div>
 <hr>
 <h4>ساعت‌های غیرفعال در تمام روزها</h4>
-<p class="muted">برای نمونه، از ۲۲:۰۰ تا ۰۹:۰۰ وارد کن. بازه‌ای که از نیمه‌شب عبور کند نیز پشتیبانی می‌شود.</p>
+<p class="muted">برای نمونه، از ۲۲:۰۰ تا ۰۹:۰۰ وارد کن. بازه‌ای که از نیمه‌شب عبور کند نیز پشتیبانی می‌شود. ابتدا «افزودن بازه زمانی» را بزن، سپس در پایان «تأیید و ذخیره تعطیلی‌ها» را انتخاب کن.</p>
 <div id="bookingTimeRanges"></div>
 <button type="button" class="secondary" id="addBookingTimeRange">افزودن بازه زمانی</button>
 <hr>
 <h4>تاریخ‌های تعطیل کامل</h4>
-<div class="row"><div class="field"><label>انتخاب تاریخ</label><input id="bookingBlockedDate" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۰۱"></div><button type="button" class="secondary" id="addBookingBlockedDate">افزودن تاریخ تعطیل</button></div>
+<div class="row"><div class="field"><label>انتخاب تاریخ</label><input id="bookingBlockedDate" type="text" inputmode="numeric" placeholder="مثلاً ۱۴۰۵/۰۹/۰۱"></div><button type="button" class="secondary" id="addBookingBlockedDate">افزودن به فهرست تعطیلی‌ها</button></div>
 <div id="bookingBlockedDates" class="row" style="gap:8px;flex-wrap:wrap"></div>
-<hr>
-<button type="button" id="saveBookingAvailability">ذخیره محدودیت‌های رزرو</button>
 <hr><h3>برنامه کاری اختصاصی سرویس‌کاران (اختیاری)</h3><p class="muted">روزها و ساعات فعالیت هر سرویس‌کار را ثبت کنید. هنگام ارجاع، اگر زمان مراجعه خارج از برنامه کاری او باشد، درخواست به‌صورت خودکار به سرویس‌کار دیگری که در آن زمان فعال و آزاد است ارجاع می‌شود. اگر برای سرویس‌کار برنامه‌ای ثبت نشده باشد، محدودیت زمانی برای او اعمال نمی‌شود.</p><div id="technicianAvailabilityAdmin"><p class="muted">در حال دریافت فهرست سرویس‌کاران...</p></div>
 </section>
 <section id="tab-sms" class="card hidden"><h3>مرکز پیامک نوآوران سرویس</h3><p class="muted">فعلاً اتصال کاوه‌نگار آماده است. پس از خرید پنل، شماره فرستنده و کلید API را اینجا وارد کنید. کلید API در سرور به‌صورت رمزگذاری‌شده نگهداری می‌شود و دوباره نمایش داده نخواهد شد.</p><div id="smsSecurityNotice" class="message hidden"></div><form id="smsSettingsForm"><div class="grid"><div><label>درگاه پیامکی</label><select id="smsProvider"><option value="kavenegar">کاوه‌نگار</option></select></div><div><label>شماره خط ارسال‌کننده</label><input id="smsSender" maxlength="40" placeholder="مثلاً 10004346"></div><div><label>کلید API پنل</label><input id="smsApiKey" type="password" autocomplete="new-password" placeholder="پس از خرید از پنل دریافت می‌شود"></div><div style="align-self:end"><label><input id="smsEnabled" type="checkbox" style="width:auto"> فعال‌سازی ارسال پیامک</label></div></div><p id="smsKeyStatus" class="muted">کلید API هنوز ثبت نشده است.</p><h4>قالب پیامک‌ها</h4><p class="muted">متغیرهای قابل استفاده: {trackingCode} کد پیگیری، {name} نام مشتری، {service} خدمت، {status} وضعیت، {note} توضیح</p><div class="grid"><div><label>درخواست جدید برای مدیر</label><textarea id="smsTemplateNewRequest" rows="3"></textarea></div><div><label>تأیید ثبت درخواست برای مشتری</label><textarea id="smsTemplateReceived" rows="3"></textarea></div><div><label>تأیید درخواست / زمان</label><textarea id="smsTemplateApproved" rows="3"></textarea></div><div><label>رد درخواست / زمان</label><textarea id="smsTemplateRejected" rows="3"></textarea></div><div><label>تغییر وضعیت درخواست</label><textarea id="smsTemplateStatus" rows="3"></textarea></div></div><div class="row"><button type="submit">ذخیره تنظیمات پیامک</button></div></form><hr><h4>ارسال پیامک آزمایشی</h4><div class="row"><div class="field"><label>شماره موبایل مقصد</label><input id="smsTestPhone" placeholder="09xxxxxxxxx" inputmode="tel"></div><button type="button" id="smsTestButton" class="secondary">ارسال تست</button></div><hr><div class="section-title"><h4>گزارش ارسال پیامک‌ها</h4><button type="button" class="secondary" id="refreshSmsLogs">بروزرسانی گزارش</button></div><div class="tablewrap"><table><thead><tr><th>زمان</th><th>مقصد</th><th>نوع</th><th>وضعیت</th><th>خطا</th></tr></thead><tbody id="smsLogRows"><tr><td colspan="5">در حال دریافت...</td></tr></tbody></table></div></section>
