@@ -811,9 +811,9 @@ async function handleCustomerAuth(req, res, pathName) {
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
                        to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title,
-              CASE WHEN tj.invoice_status='approved' THEN tj.invoice_lines ELSE '[]'::jsonb END AS invoice_lines,
-              CASE WHEN tj.invoice_status='approved' THEN tj.total_cost ELSE NULL END AS invoice_total,
-              CASE WHEN tj.invoice_status='approved' THEN 'approved' ELSE NULL END AS invoice_status
+              CASE WHEN tj.invoice_status='approved' AND r.status='completed' THEN tj.invoice_lines ELSE '[]'::jsonb END AS invoice_lines,
+              CASE WHEN tj.invoice_status='approved' AND r.status='completed' THEN tj.total_cost ELSE NULL END AS invoice_total,
+              CASE WHEN tj.invoice_status='approved' AND r.status='completed' THEN 'approved' ELSE NULL END AS invoice_status
               ,(SELECT COALESCE(json_agg(json_build_object(
                 'id',a.id,'name',a.original_name,'url','/api/v1/attachments/'||a.id
               )), '[]'::json) FROM request_attachments a WHERE a.request_id=r.id) AS attachments
@@ -896,13 +896,14 @@ async function handleTechnicianRoutes(req,res,pathName) {
   if(req.method==="GET"&&(pathName.endsWith("/technician/jobs")||pathName.endsWith("/technician/schedule"))){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.schedule_note,
-      r.customer_latitude,r.customer_longitude,
+      r.customer_latitude,r.customer_longitude,tj.invoice_status,
       c.full_name AS customer_name,c.phone AS customer_phone,c.city,c.address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
       COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'mimeType',a.mime_type,'url','/api/v1/admin/attachments/'||a.id))
         FROM request_attachments a WHERE a.request_id=r.id),'[]'::json) AS attachments,
       sr.response_status AS appointment_response,sr.proposed_start,sr.proposed_end,sr.note AS technician_response_note
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN services s ON s.id=r.service_id
+      LEFT JOIN technician_job_reports tj ON tj.request_id=r.id AND tj.technician_id=$1
       LEFT JOIN technician_schedule_responses sr ON sr.request_id=r.id AND sr.technician_id=$1
       WHERE r.assigned_to_user_id=$1 AND r.status NOT IN ('cancelled')
       ORDER BY r.estimated_visit_start NULLS LAST,r.created_at DESC LIMIT 300`,[staff.id]);
@@ -954,7 +955,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
     if(diagnosis.length>5000||workDone.length>5000||customerNote.length>1000||!requested.length){sendJson(res,400,{ok:false,error:"شرح گزارش و حداقل یک ردیف فاکتور را ثبت کنید."});return true;}
     const own=await pool.query("SELECT service_id,status FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[report[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-    if(own.rows[0].status!=="completed"){sendJson(res,409,{ok:false,error:"گزارش و فاکتور فقط پس از ثبت وضعیت «انجام شد» قابل ارسال است."});return true;}
+    if(own.rows[0].status!=="in_progress"){sendJson(res,409,{ok:false,error:"ابتدا مأموریت را شروع کنید؛ سپس در حین انجام کار فاکتور را برای بررسی مدیر بفرستید."});return true;}
     const existingReport=await pool.query("SELECT invoice_status FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[report[1],staff.id]);
     if(existingReport.rowCount&&existingReport.rows[0].invoice_status==="pending"){sendJson(res,409,{ok:false,error:"فاکتور شما در انتظار بررسی مدیر است؛ تا اعلام نتیجه امکان ارسال مجدد وجود ندارد."});return true;}
     if(existingReport.rowCount&&existingReport.rows[0].invoice_status==="approved"){sendJson(res,409,{ok:false,error:"فاکتور قبلاً تأیید شده و قابل ویرایش نیست."});return true;}
@@ -993,9 +994,10 @@ async function handleTechnicianRoutes(req,res,pathName) {
   if(req.method==="POST"&&status){
     const d=JSON.parse(await readBody(req)||"{}"),next=String(d.status||"");
     if(!["in_progress","completed"].includes(next)){sendJson(res,400,{ok:false,error:"وضعیت مجاز نیست."});return true;}
-    const own=await pool.query("SELECT id,status,tracking_code,customer_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[status[1],staff.id]);
+    const own=await pool.query("SELECT r.id,r.status,r.tracking_code,r.customer_id,tj.invoice_status FROM service_requests r LEFT JOIN technician_job_reports tj ON tj.request_id=r.id AND tj.technician_id=$2 WHERE r.id=$1 AND r.assigned_to_user_id=$2",[status[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
     if(next==="completed"&&own.rows[0].status!=="in_progress"){sendJson(res,409,{ok:false,error:"ابتدا مأموریت را شروع کنید؛ سپس می‌توانید آن را تکمیل کنید."});return true;}
+    if(next==="completed"&&own.rows[0].invoice_status!=="approved"){sendJson(res,409,{ok:false,error:"تا زمانی که مدیر فاکتور را تأیید نکرده، امکان تکمیل مأموریت وجود ندارد. ابتدا فاکتور را ارسال و تأیید آن را دریافت کنید."});return true;}
     const client=await pool.connect();
     try{
       await client.query("BEGIN");
@@ -1461,7 +1463,7 @@ async function handleAdminRoutes(req,res,pathName) {
       await client.query("UPDATE technician_job_reports SET invoice_status=$2,invoice_review_note=$3,invoice_reviewed_at=NOW(),invoice_reviewed_by=$4,updated_at=NOW() WHERE request_id=$1",[invoiceDecisionMatch[1],decision,note,admin.id]);
       await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'service_request',$3,$4::jsonb)",[admin.id,decision==="approved"?"invoice_approved":"invoice_rejected",invoiceDecisionMatch[1],JSON.stringify({trackingCode:q.rows[0].tracking_code,note})]);
       await client.query("COMMIT");
-      if(q.rows[0].assigned_to_user_id)await createCustomerNotification(q.rows[0].customer_id,Number(invoiceDecisionMatch[1]),decision==="approved"?"فاکتور تعمیر تأیید شد":"فاکتور نیاز به اصلاح دارد",decision==="approved"?"فاکتور نهایی شما آماده مشاهده است.":(note||"سرویس‌کار باید فاکتور را اصلاح کند."),"invoice_"+decision);
+      if(q.rows[0].assigned_to_user_id)await createCustomerNotification(q.rows[0].customer_id,Number(invoiceDecisionMatch[1]),decision==="approved"?"فاکتور تعمیر تأیید شد":"فاکتور نیاز به اصلاح دارد",decision==="approved"?"مبلغ و اقلام فاکتور تأیید شد؛ پس از ثبت پایان کار، فاکتور نهایی در پنل شما نمایش داده می‌شود.":(note||"سرویس‌کار باید فاکتور را اصلاح کند."),"invoice_"+decision);
       sendJson(res,200,{ok:true,message:decision==="approved"?"فاکتور تأیید و برای مشتری قابل مشاهده شد.":"فاکتور رد شد و برای اصلاح به سرویس‌کار برگشت."});
     }catch(e){try{await client.query("ROLLBACK")}catch{};throw e;}finally{client.release();}
     return true;
