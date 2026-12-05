@@ -225,4 +225,4 @@ el("refreshSmsLogs").addEventListener("click",()=>loadSmsLogs().catch(e=>msg(e.m
 el("search").addEventListener("input",renderRequests);el("statusFilter").addEventListener("change",renderRequests);el("refreshRequests").addEventListener("click",()=>loadRequests().catch(e=>msg(e.message)));el("reportSearch").addEventListener("input",renderReports);el("refreshReports").addEventListener("click",()=>loadReports().catch(e=>msg(e.message)));
 el("logout").addEventListener("click",async()=>{try{await api("/logout",{method:"POST",body:"{}"});}finally{admin=null;show("login");msg("از پنل خارج شدید.",true);}});
 boot();
-</script><script src="/assets/location-picker.js?v=loc-20261205-3" defer></script></body></html>
+</script><script src="/assets/location-picker.js?v=loc-20261205-4" defer></script></body></html>
