@@ -1593,9 +1593,10 @@ async function handleAdminRoutes(req,res,pathName) {
     const client=await pool.connect();
     try{
       await client.query("BEGIN");
-      const old=await client.query("SELECT status,assigned_to_user_id,tracking_code FROM service_requests WHERE id=$1 FOR UPDATE",[statusMatch[1]]);
+      const old=await client.query("SELECT r.status,r.assigned_to_user_id,r.tracking_code,tj.invoice_status FROM service_requests r LEFT JOIN technician_job_reports tj ON tj.request_id=r.id WHERE r.id=$1 FOR UPDATE OF r",[statusMatch[1]]);
       if(!old.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"درخواست پیدا نشد."});return true;}
       if(admin.role==='technician'&&String(old.rows[0].assigned_to_user_id)!==String(admin.id)){await client.query('ROLLBACK');sendJson(res,403,{ok:false,error:'این درخواست به شما ارجاع نشده است.'});return true;}
+      if(admin.role==='technician'&&d.status==='completed'&&old.rows[0].invoice_status!=='approved'){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'تا تأیید فاکتور توسط مدیر، امکان تکمیل مأموریت وجود ندارد.'});return true;}
       await client.query("UPDATE service_requests SET status=$2,updated_at=NOW() WHERE id=$1",[statusMatch[1],d.status]);
       await client.query("INSERT INTO request_status_history(request_id,old_status,new_status,changed_by,note) VALUES($1,$2,$3,$4,$5)",
         [statusMatch[1],old.rows[0].status,d.status,admin.id,String(d.note||"تغییر از پنل مدیریت").slice(0,1000)]);
