@@ -843,6 +843,19 @@ async function authenticateAdmin(req, kind = "admin") {
 function normalizeTechnicianAvailability(value){if(!Array.isArray(value)||value.length>7)throw new Error("برنامه کاری معتبر نیست.");const seen=new Set(),out=[];for(const item of value){const weekday=Number(item.weekday),start=String(item.startTime||""),end=String(item.endTime||"");if(!Number.isInteger(weekday)||weekday<0||weekday>6||seen.has(weekday)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end)||end<=start)throw new Error("روز یا ساعت برنامه کاری معتبر نیست.");seen.add(weekday);out.push({weekday,start,end});}return out;}
 async function saveTechnicianAvailability(userId,value){const rows=normalizeTechnicianAvailability(value);const client=await pool.connect();try{await client.query("BEGIN");await client.query("DELETE FROM technician_availability WHERE user_id=$1",[userId]);for(const row of rows)await client.query("INSERT INTO technician_availability(user_id,weekday,start_time,end_time,is_active) VALUES($1,$2,$3,$4,TRUE)",[userId,row.weekday,row.start,row.end]);await client.query("COMMIT");}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}return rows;}
 async function getTechnicianAvailability(userId){const q=await pool.query("SELECT weekday,to_char(start_time,'HH24:MI') AS start_time,to_char(end_time,'HH24:MI') AS end_time FROM technician_availability WHERE user_id=$1 AND is_active=TRUE ORDER BY weekday,start_time",[userId]);return q.rows;}
+function tehranWeekdayAndMinutes(value){
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tehran',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(value));
+  const get=t=>parts.find(p=>p.type===t)?.value||'';
+  const weekdayMap={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
+  return {weekday:weekdayMap[get('weekday')],minutes:Number(get('hour'))*60+Number(get('minute'))};
+}
+async function technicianWorksDuring(userId,start,end){
+  const rows=await getTechnicianAvailability(userId);
+  if(!rows.length)return true;
+  const s=tehranWeekdayAndMinutes(start),e=tehranWeekdayAndMinutes(end);
+  if(s.weekday===undefined||e.weekday!==s.weekday||e.minutes<=s.minutes)return false;
+  return rows.some(row=>Number(row.weekday)===s.weekday&&s.minutes>=Number(String(row.start_time).slice(0,2))*60+Number(String(row.start_time).slice(3,5))&&e.minutes<=Number(String(row.end_time).slice(0,2))*60+Number(String(row.end_time).slice(3,5)));
+}
 async function handleTechnicianRoutes(req,res,pathName) {
   if(!pathName.includes("/technician/")) return false;
   if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
@@ -1386,18 +1399,27 @@ async function handleAdminRoutes(req,res,pathName) {
   const assignMatch=pathName.match(/\/admin\/requests\/([0-9]+)\/assign$/);
   if(req.method==="POST"&&assignMatch){
     if(!canAssign){sendJson(res,403,{ok:false,error:'اجازه ارجاع درخواست را ندارید.'});return true;}
-    const d=JSON.parse(await readBody(req)||'{}'),staffId=Number(d.staffId);
-    const staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
+    const d=JSON.parse(await readBody(req)||'{}');let staffId=Number(d.staffId);
+    let staff=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND u.is_active=TRUE AND r.name='technician' LIMIT 1",[staffId]);
     if(!staff.rowCount){sendJson(res,400,{ok:false,error:'سرویس‌کار فعال انتخاب نشده است.'});return true;}
     const request=await pool.query("SELECT id,tracking_code,fulfillment_type,workshop_received_at,estimated_visit_start,estimated_visit_end FROM service_requests WHERE id=$1",[assignMatch[1]]);
     if(!request.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
-    if(request.rows[0].fulfillment_type==="workshop_dropoff"&&!request.rows[0].workshop_received_at){sendJson(res,409,{ok:false,error:'ابتدا دریافت دستگاه در کارگاه را ثبت کنید.'});return true;}
-    if(request.rows[0].fulfillment_type!=="workshop_dropoff"&&(!request.rows[0].estimated_visit_start||!request.rows[0].estimated_visit_end)){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
-    const conflict=request.rows[0].fulfillment_type==="workshop_dropoff"?{rowCount:0}:await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
-      AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
-      AND estimated_visit_start < $4::timestamptz
-      AND estimated_visit_end > $3::timestamptz LIMIT 1`,
-      [staffId,assignMatch[1],request.rows[0].estimated_visit_start,request.rows[0].estimated_visit_end]);
+    const job=request.rows[0],isVisit=job.fulfillment_type!=="workshop_dropoff";
+    if(job.fulfillment_type==="workshop_dropoff"&&!job.workshop_received_at){sendJson(res,409,{ok:false,error:'ابتدا دریافت دستگاه در کارگاه را ثبت کنید.'});return true;}
+    if(isVisit&&(!job.estimated_visit_start||!job.estimated_visit_end)){sendJson(res,409,{ok:false,error:'ابتدا بازه مراجعه را در زمان‌بندی مشخص کنید.'});return true;}
+    let reassignedFromUnavailable=false;
+    if(isVisit&&!await technicianWorksDuring(staffId,job.estimated_visit_start,job.estimated_visit_end)){
+      const candidates=await pool.query("SELECT u.id,u.full_name FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name='technician' AND u.id<>$1 ORDER BY u.full_name",[staffId]);
+      let replacement=null;
+      for(const candidate of candidates.rows){
+        if(!await technicianWorksDuring(candidate.id,job.estimated_visit_start,job.estimated_visit_end))continue;
+        const busy=await pool.query("SELECT 1 FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL AND estimated_visit_start < $4::timestamptz AND estimated_visit_end > $3::timestamptz LIMIT 1",[candidate.id,assignMatch[1],job.estimated_visit_start,job.estimated_visit_end]);
+        if(!busy.rowCount){replacement=candidate;break;}
+      }
+      if(!replacement){sendJson(res,409,{ok:false,error:'سرویس‌کار انتخاب‌شده در این روز یا ساعت فعال نیست و سرویس‌کار دیگری با برنامه کاری آزاد برای این زمان پیدا نشد. زمان دیگری تعیین کنید یا برنامه کاری سرویس‌کاران را بررسی کنید.'});return true;}
+      staffId=Number(replacement.id);staff={rows:[replacement],rowCount:1};reassignedFromUnavailable=true;
+    }
+    const conflict=isVisit?await pool.query("SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL AND estimated_visit_start < $4::timestamptz AND estimated_visit_end > $3::timestamptz LIMIT 1",[staffId,assignMatch[1],job.estimated_visit_start,job.estimated_visit_end]):{rowCount:0};
     if(conflict.rowCount){sendJson(res,409,{ok:false,error:'زمان انتخابی با مأموریت دیگری هم‌پوشانی دارد. زمان دیگری انتخاب کنید.'});return true;}
     const q=await pool.query("UPDATE service_requests SET assigned_to_user_id=$2,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 RETURNING tracking_code",[assignMatch[1],staffId]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:'درخواست پیدا نشد.'});return true;}
@@ -1407,7 +1429,7 @@ async function handleAdminRoutes(req,res,pathName) {
     await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) VALUES('staff',$1,$2,'job_assigned',$3,$4)",
       [staffId,assignMatch[1],"مأموریت جدید به شما ارجاع شد",request.rows[0].fulfillment_type==="workshop_dropoff"?"دستگاه تحویل‌شده به کارگاه برای انجام تعمیر به شما ارجاع شد.":"لطفاً جزئیات مأموریت و زمان پیشنهادی را بررسی و تأیید کنید."]);
     await audit('request_assigned','service_request',Number(assignMatch[1]),{staffId,staffName:staff.rows[0].full_name,trackingCode:q.rows[0].tracking_code,fulfillmentType:request.rows[0].fulfillment_type,travelBufferMinutes:bufferMinutes});
-    sendJson(res,200,{ok:true,message:'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.'});return true;
+    sendJson(res,200,{ok:true,message:reassignedFromUnavailable?'سرویس‌کار انتخاب‌شده در این زمان فعال نبود؛ درخواست به '+staff.rows[0].full_name+' ارجاع شد.':'مأموریت برای تأیید زمان به سرویس‌کار ارسال شد.',assignedTechnician:staff.rows[0].full_name,reassignedFromUnavailable});return true;
   }
   const historyMatch=pathName.match(new RegExp("/admin/requests/([0-9]+)/history$"));
   if(req.method==="GET"&&historyMatch){
