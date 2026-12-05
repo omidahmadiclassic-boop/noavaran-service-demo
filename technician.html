@@ -116,7 +116,7 @@ function renderJob(j){
    });
    const addSuggestedService=title=>{manualTitle.value=title;manualPrice.value="0";manualQty.value="1";addManual.click();};
    const renderSuggestions=()=>{const q=search.value.trim().toLocaleLowerCase("fa");catalogRows.forEach(row=>{const selected=row.querySelector("[data-pick]").checked;row.style.display=(selected||Boolean(q&&row.dataset.searchText.includes(q)))?"grid":"none";});};
-   search.addEventListener("input",renderSuggestions);
+   search.addEventListener("input",renderSuggestions);renderSuggestions();
    const manualToggle=node("button","افزودن قلم خارج از فهرست");manualToggle.type="button";manualToggle.className="secondary";manualToggle.style.cssText="font-size:12px;padding:6px 10px;margin:8px 0";itemsBox.append(manualToggle);
    const manualBox=node("div","");manualBox.style.cssText="display:none;grid-template-columns:minmax(150px,1fr) 65px 105px auto;gap:7px;align-items:end;padding:8px 0";manualToggle.addEventListener("click",()=>{const open=manualBox.style.display==="none";manualBox.style.display=open?"grid":"none";manualToggle.textContent=open?"بستن ورود دستی":"افزودن قلم خارج از فهرست";});
    const manualTitleWrap=node("div",""),manualTitleLabel=node("label","خدمت یا قطعه دلخواه"),manualTitle=document.createElement("input");manualTitle.placeholder="نام خدمت را دستی بنویسید";manualTitle.maxLength=180;manualTitleWrap.append(manualTitleLabel,manualTitle);
