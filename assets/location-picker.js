@@ -122,43 +122,44 @@ function init(root){
     if(!point){msg("مختصات از این لینک پیدا نشد. لینک کامل اشتراک‌گذاری مکان را وارد کنید؛ لینک کوتاه ممکن است نیاز به بازشدن در برنامه مبدأ داشته باشد.");return;}
     if(set(point[0],point[1]))links();
   });
+  function showMap(){
+    if(!modal||!mapNode){msg("پنجره نقشه در این صفحه در دسترس نیست.");return;}
+    modal.hidden=false;
+    document.body.style.overflow="hidden";
+    msg("نقشه در حال بارگذاری است؛ روی محل دقیق خودتان بزنید یا نشانگر را جابه‌جا کنید.");
+    leaflet().then(()=>{
+      if(!map){
+        map=window.L.map(mapNode,{zoomControl:true,scrollWheelZoom:true}).setView([32.4,53.7],5);
+        window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
+          maxZoom:19,
+          attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        }).addTo(map);
+        map.on("click",event=>{
+          const p=event.latlng;
+          if(marker)marker.setLatLng(p);else marker=window.L.marker(p,{draggable:true}).addTo(map);
+          marker.off("dragend").on("dragend",()=>{const p=marker.getLatLng();msg("نقطه انتخابی: "+p.lat.toFixed(6)+", "+p.lng.toFixed(6)+"؛ برای ثبت، «تأیید موقعیت» را بزنید.");});
+          msg("نقطه انتخابی: "+p.lat.toFixed(6)+", "+p.lng.toFixed(6)+"؛ برای ثبت، «تأیید موقعیت» را بزنید.");
+        });
+      }
+      const a=Number(lat.value),b=Number(lon.value);
+      if(lat.value&&lon.value&&Number.isFinite(a)&&Number.isFinite(b)){
+        if(marker)marker.setLatLng([a,b]);else marker=window.L.marker([a,b],{draggable:true}).addTo(map);
+        map.setView([a,b],16);
+      }else{
+        if(marker){map.removeLayer(marker);marker=null;}
+        map.setView([32.4,53.7],5);
+      }
+      setTimeout(()=>map.invalidateSize(true),120);
+    }).catch(error=>msg(error.message||"نقشه بارگذاری نشد؛ اتصال اینترنت را بررسی کنید."));
+  }
   const openButton=root.querySelector("[data-open-location-map]");
-  if(openButton)openButton.addEventListener("click",()=>{
-    const linkRow=url?.closest(".noavaran-location-tools");
-    if(linkRow)linkRow.hidden=false;
-    const box=root.querySelector("[data-location-links]");
-    if(box){
-      box.replaceChildren();
-      const details=document.createElement("details");
-      details.style.cssText="margin:6px 0;font-size:13px";
-      const summary=document.createElement("summary");
-      summary.textContent="نشان نصب نیست؟ انتخاب برنامه دیگر";
-      summary.style.cssText="cursor:pointer;color:#087f8b;padding:5px 0";
-      details.append(summary);
-      const choices=document.createElement("div");
-      choices.style.cssText="display:flex;flex-wrap:wrap;gap:7px;margin-top:8px";
-      [["بلد","https://balad.ir"],["Waze","https://waze.com/ul"],["Google Maps","https://maps.google.com"]].forEach(([name,href])=>{
-        const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=name;
-        a.style.cssText="display:inline-flex;padding:7px 11px;border:1px solid #d5e0e8;border-radius:9px;color:inherit;text-decoration:none";
-        choices.append(a);
-      });
-      details.append(choices);box.append(details);
-    }
-    msg("در حال باز کردن نشان؛ محل را در نشان انتخاب کنید و لینک اشتراک‌گذاری آن را در کادر پایین بچسبانید.");
-    const ua=navigator.userAgent||"";
-    if(/Android/i.test(ua)){
-      const fallback="https://neshan.org/maps";
-      location.href="intent://nshn.ir#Intent;scheme=https;package=org.rajman.neshan.traffic.tehran.navigator;S.browser_fallback_url="+encodeURIComponent(fallback)+";end";
-    }else if(/iPhone|iPad|iPod/i.test(ua)){
-      const started=Date.now();
-      location.href="neshan://";
-      setTimeout(()=>{if(Date.now()-started<2200)location.href="https://neshan.org/maps";},1400);
-    }else{
-      window.open("https://neshan.org/maps","_blank","noopener");
-    }
-  });
+  if(openButton)openButton.addEventListener("click",showMap);
   const save=root.querySelector("[data-location-save]");
-  if(save)save.addEventListener("click",()=>{links();if(modal)modal.hidden=true;document.body.style.overflow="";});
+  if(save)save.addEventListener("click",()=>{
+    if(!marker){msg("ابتدا روی نقشه محل خودتان را انتخاب کنید.");return;}
+    const p=marker.getLatLng();
+    if(set(p.lat,p.lng)){links();if(modal)modal.hidden=true;document.body.style.overflow="";msg("موقعیت شما تأیید و ثبت شد.");}
+  });
   const close=root.querySelector("[data-close-location-map]");
   if(close)close.addEventListener("click",()=>{if(modal)modal.hidden=true;document.body.style.overflow="";});
   root.querySelectorAll("[data-location-gps]").forEach(button=>button.addEventListener("click",()=>{
@@ -166,7 +167,13 @@ function init(root){
     msg("در حال دریافت موقعیت فعلی...");
     navigator.geolocation.getCurrentPosition(position=>{
       const a=position.coords.latitude,b=position.coords.longitude;
-      if(set(a,b)){links();if(map)map.setView([a,b],16);}
+      if(modal&&!modal.hidden){
+        if(map&&window.L){
+          if(marker)marker.setLatLng([a,b]);else marker=window.L.marker([a,b],{draggable:true}).addTo(map);
+          map.setView([a,b],17);
+        }
+        msg("موقعیت فعلی پیدا شد؛ برای ثبت آن «تأیید موقعیت» را بزنید.");
+      }else if(set(a,b)){links();if(map)map.setView([a,b],16);}
     },error=>{
       const reason=error&&error.code===1?"اجازه دسترسی به موقعیت مکانی داده نشد.":error&&error.code===3?"دریافت موقعیت بیش از حد طول کشید.":"موقعیت فعلی دریافت نشد.";
       msg(reason+" مجوز Location مرورگر و فعال‌بودن GPS را بررسی کنید.");
