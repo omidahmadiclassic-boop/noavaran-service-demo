@@ -114,37 +114,46 @@ function init(root){
     });
     box.append(button);
   }
-  const parseButton=root.querySelector("[data-parse-location-url]");
+  const linkRow=url?.closest(".noavaran-location-tools");\n  if(linkRow)linkRow.hidden=true;\n  const parseButton=root.querySelector("[data-parse-location-url]");
   if(parseButton)parseButton.addEventListener("click",()=>{
     const point=parse(url?.value);
     if(!point){msg("مختصات از این لینک پیدا نشد. لینک کامل اشتراک‌گذاری مکان را وارد کنید؛ لینک کوتاه ممکن است نیاز به بازشدن در برنامه مبدأ داشته باشد.");return;}
     if(set(point[0],point[1]))links();
   });
   const openButton=root.querySelector("[data-open-location-map]");
-  if(openButton)openButton.addEventListener("click",async()=>{
-    if(!modal||!mapNode)return;
-    modal.hidden=false;document.body.style.overflow="hidden";msg("در حال بارگذاری نقشه...");
-    try{
-      await leaflet();
-      if(!map){
-        map=window.L.map(mapNode,{scrollWheelZoom:true}).setView([32.4,53.7],5.5);
-        let layer=window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
-        let tileErrors=0;
-        layer.on("tileerror",()=>{
-          tileErrors++;
-          if(tileErrors>=3&&!tileFallbackUsed){
-            tileFallbackUsed=true;
-            map.removeLayer(layer);
-            layer=window.L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{maxZoom:19,subdomains:"abcd",attribution:"© OpenStreetMap © CARTO"}).addTo(map);
-            layer.on("tileerror",()=>msg("نقشه بارگذاری نشد؛ ممکن است سرویس نقشه در شبکه شما در دسترس نباشد. لینک نشان یا بلد را وارد کنید."));
-          }
-        });
-        map.on("click",event=>set(event.latlng.lat,event.latlng.lng));
-      }
-      if(lat.value&&lon.value)set(lat.value,lon.value);
-      setTimeout(()=>{if(map)map.invalidateSize(true)},250);
-      msg("نقشه ایران باز است؛ روی محل موردنظر بزنید و سپس ثبت موقعیت را انتخاب کنید.");
-    }catch(error){msg(error.message||"نقشه باز نشد؛ اتصال اینترنت را بررسی کنید.");}
+  if(openButton)openButton.addEventListener("click",()=>{
+    const linkRow=url?.closest(".noavaran-location-tools");
+    if(linkRow)linkRow.hidden=false;
+    const box=root.querySelector("[data-location-links]");
+    if(box){
+      box.replaceChildren();
+      const details=document.createElement("details");
+      details.style.cssText="margin:6px 0;font-size:13px";
+      const summary=document.createElement("summary");
+      summary.textContent="نشان نصب نیست؟ انتخاب برنامه دیگر";
+      summary.style.cssText="cursor:pointer;color:#087f8b;padding:5px 0";
+      details.append(summary);
+      const choices=document.createElement("div");
+      choices.style.cssText="display:flex;flex-wrap:wrap;gap:7px;margin-top:8px";
+      [["بلد","https://balad.ir"],["Waze","https://waze.com/ul"],["Google Maps","https://maps.google.com"]].forEach(([name,href])=>{
+        const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=name;
+        a.style.cssText="display:inline-flex;padding:7px 11px;border:1px solid #d5e0e8;border-radius:9px;color:inherit;text-decoration:none";
+        choices.append(a);
+      });
+      details.append(choices);box.append(details);
+    }
+    msg("در حال باز کردن نشان؛ محل را در نشان انتخاب کنید و لینک اشتراک‌گذاری آن را در کادر پایین بچسبانید.");
+    const ua=navigator.userAgent||"";
+    if(/Android/i.test(ua)){
+      const fallback="https://neshan.org/maps";
+      location.href="intent://nshn.ir#Intent;scheme=https;package=org.rajman.neshan.traffic.tehran.navigator;S.browser_fallback_url="+encodeURIComponent(fallback)+";end";
+    }else if(/iPhone|iPad|iPod/i.test(ua)){
+      const started=Date.now();
+      location.href="neshan://";
+      setTimeout(()=>{if(Date.now()-started<2200)location.href="https://neshan.org/maps";},1400);
+    }else{
+      window.open("https://neshan.org/maps","_blank","noopener");
+    }
   });
   const save=root.querySelector("[data-location-save]");
   if(save)save.addEventListener("click",()=>{links();if(modal)modal.hidden=true;document.body.style.overflow="";});
