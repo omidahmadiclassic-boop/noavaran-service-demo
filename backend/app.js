@@ -510,8 +510,8 @@ const DEFAULT_BOOKING_AVAILABILITY={blockedWeekdays:[],blockedDates:[],blockedTi
 function normalizeBookingAvailability(value){
  const source=value&&typeof value==="object"?value:{};
  const blockedWeekdays=Array.isArray(source.blockedWeekdays)?[...new Set(source.blockedWeekdays.map(Number).filter(x=>Number.isInteger(x)&&x>=0&&x<=6))]:[];
- const blockedDates=Array.isArray(source.blockedDates)?[...new Set(source.blockedDates.filter(x=>typeof x==="string"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(x)))].slice(0,200):[];
- const blockedTimeRanges=Array.isArray(source.blockedTimeRanges)?source.blockedTimeRanges.slice(0,20).filter(x=>x&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(x.start||""))&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(x.end||""))&&x.start!==x.end).map(x=>({start:x.start,end:x.end})):[];
+ const blockedDates=Array.isArray(source.blockedDates)?[...new Set(source.blockedDates.filter(x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)))].slice(0,200):[];
+ const blockedTimeRanges=Array.isArray(source.blockedTimeRanges)?source.blockedTimeRanges.slice(0,20).filter(x=>x&&/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x.start||""))&&/^([01]\d|2[0-3]):[0-5]\d$/.test(String(x.end||""))&&x.start!==x.end).map(x=>({start:x.start,end:x.end})):[];
  return {blockedWeekdays,blockedDates,blockedTimeRanges};
 }
 async function readBookingAvailability(){
