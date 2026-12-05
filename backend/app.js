@@ -997,7 +997,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
         parts_used=EXCLUDED.parts_used,labor_cost=EXCLUDED.labor_cost,parts_cost=EXCLUDED.parts_cost,total_cost=EXCLUDED.total_cost,customer_note=EXCLUDED.customer_note,
         invoice_lines=EXCLUDED.invoice_lines,invoice_status='pending',invoice_review_note='',invoice_submitted_at=NOW(),
         invoice_reviewed_at=NULL,invoice_reviewed_by=NULL,updated_at=NOW()`,
-        [report[1],staff.id,diagnosis,workDone,JSON.stringify(lines.filter(x=>x.itemType==="part")),total,customerNote,JSON.stringify(lines.filter(x=>x.itemType==="part")),laborCost,partsCost]);
+        [report[1],staff.id,diagnosis,workDone,JSON.stringify(lines),total,customerNote,JSON.stringify(lines.filter(x=>x.itemType==="part")),laborCost,partsCost]);
       await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_invoice_submitted','service_request',$2,$3::jsonb)",[staff.id,report[1],JSON.stringify({total,lines:lines.length})]);
       await client.query("COMMIT");
     }catch(e){try{await client.query("ROLLBACK")}catch{};throw e;}finally{client.release();}
