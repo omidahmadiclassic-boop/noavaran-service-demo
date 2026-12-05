@@ -169,6 +169,7 @@ if(Array.isArray(invoiceLines)&&invoiceLines.length){
    review.append(approveInvoice,rejectInvoice);box.append(review);
  }
 }
+}
 const reportInput=document.createElement("textarea");if(isTech){reportInput.placeholder="گزارش انجام کار، قطعات مصرفی، نتیجه تست یا مشکل باقی‌مانده را بنویسید...";reportInput.rows=3;reportInput.style.width="100%";box.append(reportInput);}const row=node("div","");row.className="row";const sel=node("select","");
 const states=isTech?[["in_progress","در حال انجام"],["completed","تکمیل شده"]]:[["pending","در انتظار بررسی"],["approved","تأیید شده"],["in_progress","در حال انجام"],["completed","تکمیل شده"],["cancelled","لغو شده"]];
 states.forEach(([v,t])=>{const o=node("option",t);o.value=v;o.selected=r.status===v;sel.append(o)});sel.style.maxWidth="220px";
