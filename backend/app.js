@@ -877,6 +877,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
   if(req.method==="GET"&&(pathName.endsWith("/technician/jobs")||pathName.endsWith("/technician/schedule"))){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.schedule_note,
+      r.customer_latitude,r.customer_longitude,
       c.full_name AS customer_name,c.phone AS customer_phone,c.city,c.address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
       COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'mimeType',a.mime_type,'url','/api/v1/admin/attachments/'||a.id))
