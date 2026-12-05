@@ -126,7 +126,7 @@ el("saveBookingAvailability").addEventListener("click",async()=>{
  try{
   const blockedWeekdays=Array.from(document.querySelectorAll("#bookingWeekdays input:checked")).map(x=>Number(x.value));
   const blockedTimeRanges=bookingAvailabilityAdmin.blockedTimeRanges.map(x=>({start:String(x.start||""),end:String(x.end||"")}));
-  if(blockedTimeRanges.some(x=>!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(x.start)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(x.end)||x.start===x.end)){msg("برای هر بازه، ساعت شروع و پایان معتبر و متفاوت انتخاب کن.");return;}
+  if(blockedTimeRanges.some(x=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.end)||x.start===x.end)){msg("برای هر بازه، ساعت شروع و پایان معتبر و متفاوت انتخاب کن.");return;}
   const payload={blockedWeekdays,blockedDates:bookingAvailabilityAdmin.blockedDates,blockedTimeRanges};
   const d=await api("/booking-availability",{method:"POST",body:JSON.stringify(payload)});
   bookingAvailabilityAdmin=d.availability||payload;msg(d.message||"محدودیت‌های رزرو ذخیره شد.",true);await loadBookingAvailabilityAdmin();
