@@ -414,6 +414,7 @@ async function initializeDatabase() {
     );
     ALTER TABLE service_prices ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS availability_status VARCHAR(24) NOT NULL DEFAULT 'active';
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS service_operations JSONB NOT NULL DEFAULT '[]'::jsonb;
     UPDATE services SET availability_status=CASE WHEN COALESCE(is_active,TRUE)=FALSE THEN 'unavailable' ELSE COALESCE(NULLIF(availability_status,''),'active') END
       WHERE availability_status IS NULL OR availability_status='' OR (COALESCE(is_active,TRUE)=FALSE AND availability_status='active');
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_start TIMESTAMPTZ;
@@ -1639,6 +1640,15 @@ async function handleAdminRoutes(req,res,pathName) {
   const serviceUpdateMatch=pathName.match(new RegExp("/admin/services/([0-9]+)$"));
   if(req.method==="POST"&&serviceUpdateMatch){
     const d=JSON.parse(await readBody(req)||"{}");
+    if(d.action==="saveOperations"){
+      const allowed=new Set(["installation","replacement","repair","maintenance","commissioning","overhaul","design_fabrication"]);
+      if(!Array.isArray(d.operations)||d.operations.length>12||d.operations.some(x=>!allowed.has(String(x?.key||""))||typeof x?.is_active!=="boolean")){sendJson(res,400,{ok:false,error:"فهرست فعالیت‌ها معتبر نیست."});return true;}
+      const clean=d.operations.map(x=>({key:String(x.key),title_fa:String(x.title_fa||"").slice(0,80),title_en:String(x.title_en||"").slice(0,80),is_active:x.is_active}));
+      if(clean.some(x=>!x.title_fa||!x.title_en)||new Set(clean.map(x=>x.key)).size!==clean.length){sendJson(res,400,{ok:false,error:"عنوان یا کلید فعالیت‌ها معتبر نیست."});return true;}
+      const q=await pool.query("UPDATE services SET service_operations=$2::jsonb WHERE id=$1 RETURNING id,service_operations",[serviceUpdateMatch[1],JSON.stringify(clean)]);
+      if(q.rowCount)await audit("service_operations_changed","service",Number(serviceUpdateMatch[1]),{operations:clean});
+      sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),operations:q.rows[0]?.service_operations});return true;
+    }
     if(d.action==="setAvailability"){
       const status=String(d.availabilityStatus||"");
       if(!["active","unavailable","coming_soon"].includes(status)){sendJson(res,400,{ok:false,error:"وضعیت خدمت معتبر نیست."});return true;}
@@ -1697,7 +1707,7 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/services")){
     const q=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
-    sendJson(res,200,{ok:true,services:q.rows.map(x=>x.service)});return true;
+    sendJson(res,200,{ok:true,services:q.rows.map(x=>({...x.service,service_operations:serviceOperationsForRow(x.service)}))});return true;
   }
   const priceUpdateMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
   if(req.method==="POST"&&priceUpdateMatch){
@@ -1851,6 +1861,22 @@ function receiveAttachments(req, res) {
   });
 }
 
+
+function defaultServiceOperations(title){
+ const t=String(title||"").toLowerCase(),make=(key,title_fa,title_en)=>({key,title_fa,title_en,is_active:true});
+ if(/سینک|روشویی|شیرآلات|تأسیسات|تاسیسات|sink|washbasin|plumbing/.test(t))return [make("installation","نصب","Installation"),make("replacement","تعویض","Replacement")];
+ if(/تابلو برق|control panel|electrical panel/.test(t))return [make("design_fabrication","طراحی و ساخت","Design & fabrication"),make("installation","نصب و راه‌اندازی","Installation & commissioning"),make("repair","تعمیر","Repair"),make("maintenance","سرویس و نگهداری","Maintenance")];
+ if(/بویلر|boiler/.test(t))return [make("installation","نصب","Installation"),make("commissioning","راه‌اندازی","Commissioning"),make("repair","تعمیر","Repair"),make("maintenance","سرویس و نگهداری","Maintenance")];
+ if(/تصفیه آب|water treatment/.test(t))return [make("installation","نصب","Installation"),make("commissioning","راه‌اندازی","Commissioning"),make("repair","تعمیر","Repair"),make("maintenance","سرویس و نگهداری","Maintenance")];
+ if(/کمپرسور|compressor/.test(t))return [make("repair","تعمیر","Repair"),make("overhaul","اورهال","Overhaul"),make("maintenance","سرویس و نگهداری","Maintenance"),make("installation","نصب و راه‌اندازی","Installation & commissioning")];
+ if(/ماشین.?آلات بسته.?بندی|packaging/.test(t))return [make("installation","نصب و راه‌اندازی","Installation & commissioning"),make("repair","تعمیر","Repair"),make("maintenance","سرویس و نگهداری","Maintenance")];
+ return [make("installation","نصب","Installation"),make("repair","تعمیر","Repair"),make("maintenance","سرویس و نگهداری","Maintenance")];
+}
+function serviceOperationsForRow(row){
+ const configured=Array.isArray(row?.service_operations)?row.service_operations:[];
+ return configured.length?configured:defaultServiceOperations(row?.title_fa||row?.title||row?.name||row?.service_name||row?.service_title||"");
+}
+
 async function createRequest(req, res) {
   if (!requestOriginAllowed(req)) return sendJson(res,403,{ok:false,error:"Origin not allowed."});
   if (!checkRateLimit(req,"public-request",10,60*60*1000)) return sendJson(res,429,{ok:false,error:"تعداد درخواست‌ها زیاد است. یک ساعت بعد دوباره تلاش کنید."});
@@ -1871,7 +1897,7 @@ async function createRequest(req, res) {
     const phone = normalizeMobile(data.phone);
     const service = String(data.service || "").trim();
     const city = String(data.city || "").trim();
-    const description = String(data.description || "").trim();
+    let description = String(data.description || "").trim();
     const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
     let address = String(data.address || "").trim();
     const latitude=data.latitude===""||data.latitude==null?null:Number(data.latitude),longitude=data.longitude===""||data.longitude==null?null:Number(data.longitude);
@@ -1928,7 +1954,7 @@ async function createRequest(req, res) {
     let serviceId = null;
     if (serviceLabelColumn) {
       const serviceResult = await client.query(
-        `SELECT id,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+        `SELECT id,service_operations,${serviceLabelColumn} AS service_title,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
         [service]
       );
       if(serviceResult.rowCount){
@@ -1939,6 +1965,11 @@ async function createRequest(req, res) {
           sendJson(res,409,{ok:false,error:state==="coming_soon"?"این خدمت به‌زودی در دسترس قرار می‌گیرد و فعلاً امکان ثبت درخواست ندارد.":"این خدمت در حال حاضر ارائه نمی‌شود و امکان ثبت درخواست ندارد.",availabilityStatus:state});
           return;
         }
+        const availableOperations=serviceOperationsForRow({service_operations:serviceRow.service_operations,title_fa:serviceRow.service_title});
+        const requestedOperation=String(data.serviceOperation||'').trim();
+        const chosenOperation=availableOperations.find(x=>x.key===requestedOperation&&x.is_active!==false);
+        if(!chosenOperation){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'نوع فعالیت انتخاب‌شده فعال نیست یا معتبر نیست. لطفاً فعالیت دیگری انتخاب کنید.'});return;}
+        description=['نوع فعالیت: '+chosenOperation.title_fa,description].filter(Boolean).join('\\n\\n');
         serviceId=serviceRow.id;
       } else {
         await client.query("ROLLBACK");
@@ -2125,7 +2156,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const result=await pool.query("SELECT to_jsonb(s) AS service FROM services s ORDER BY id");
       const images=readServiceImageMap();
-      return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
+      return sendJson(res,200,{ok:true,services:result.rows.map(row=>({...row.service,service_operations:serviceOperationsForRow(row.service),image_url:images[String(row.service.id)]?("/api/v1/service-images/"+row.service.id+"?v="+encodeURIComponent(images[String(row.service.id)].file)):null}))});
     } catch(err) {
       console.error("Public services failed:",err.message);
       return sendJson(res,500,{ok:false,error:"دریافت خدمات انجام نشد."});
