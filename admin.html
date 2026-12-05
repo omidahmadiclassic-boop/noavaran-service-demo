@@ -170,7 +170,7 @@ function updateRequestGroupCounts(){
  const groups={all:requests.length,new:0,referred:0,confirmed:0,in_progress:0,completed:0,cancelled:0};
  requests.forEach(r=>{const group=requestGroupOf(r);groups[group]=(groups[group]||0)+1;});
  const ids={all:"requestCountAll",new:"requestCountNew",referred:"requestCountReferred",confirmed:"requestCountConfirmed",in_progress:"requestCountProgress",completed:"requestCountCompleted",cancelled:"requestCountCancelled"};
- Object.entries(ids).forEach(([key,id])=>{const target=el(id);if(target)target.textContent=String(groups[key]||0).replace(/\\d/g,n=>"۰۱۲۳۴۵۶۷۸۹"[Number(n)]);});
+ Object.entries(ids).forEach(([key,id])=>{const target=el(id);if(target)target.textContent=String(groups[key]||0).replace(/\d/g,n=>"۰۱۲۳۴۵۶۷۸۹"[Number(n)]);});
 }
 function renderRequests(){
  const body=el("requestRows");body.replaceChildren();
