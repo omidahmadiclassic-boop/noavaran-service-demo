@@ -436,9 +436,9 @@ document.querySelectorAll(".links a").forEach(a=>a.addEventListener("click",()=>
 const fulfillmentSelect=document.getElementById("fulfillmentType");
 const workshopInfoBox=document.getElementById("workshopInfoBox");
 const workshopInfoText=document.getElementById("workshopInfoText");
-let workshopInfo={address:"",hours:""};
+let workshopInfo={address:"",hours:"",latitude:"",longitude:""};
 fetch("/api/v1/workshop-info").then(r=>r.json()).then(d=>{if(d.ok){workshopInfo=d.workshop||workshopInfo;updateWorkshopInfo();}}).catch(()=>{});
-function updateWorkshopInfo(){const isDropoff=fulfillmentSelect.value==="workshop_dropoff";workshopInfoBox.style.display=isDropoff?"block":"none";if(isDropoff)workshopInfoText.textContent=(lang==="fa"?"نشانی کارگاه: ":"Workshop address: ")+(workshopInfo.address|| (lang==="fa"?"برای دریافت نشانی با مدیریت هماهنگ کنید.":"Contact management for the address."))+" — "+(lang==="fa"?"ساعت کاری: ":"Hours: ")+(workshopInfo.hours|| (lang==="fa"?"با هماهنگی":"By appointment"));}
+function updateWorkshopInfo(){const isDropoff=fulfillmentSelect.value==="workshop_dropoff";workshopInfoBox.style.display=isDropoff?"block":"none";if(isDropoff){workshopInfoText.replaceChildren();const line=document.createElement("p");line.textContent=(lang==="fa"?"نشانی کارگاه: ":"Workshop address: ")+(workshopInfo.address|| (lang==="fa"?"برای دریافت نشانی با مدیریت هماهنگ کنید.":"Contact management for the address."))+" — "+(lang==="fa"?"ساعت کاری: ":"Hours: ")+(workshopInfo.hours|| (lang==="fa"?"با هماهنگی":"By appointment"));workshopInfoText.append(line);if(workshopInfo.latitude!==""&&workshopInfo.longitude!==""){const link=document.createElement("a");link.href="https://www.google.com/maps?q="+encodeURIComponent(workshopInfo.latitude+","+workshopInfo.longitude);link.target="_blank";link.rel="noopener noreferrer";link.textContent=lang==="fa"?"مشاهده موقعیت کارگاه روی نقشه":"View workshop location on map";link.style.display="inline-block";link.style.marginTop="6px";workshopInfoText.append(link);}}}
 fulfillmentSelect.addEventListener("change",updateWorkshopInfo);
 const attachmentInput=document.getElementById("requestAttachments");
 const attachmentList=document.getElementById("attachmentList");
