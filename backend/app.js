@@ -810,7 +810,7 @@ async function handleCustomerAuth(req, res, pathName) {
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
                        to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title,
-              CASE WHEN tj.invoice_status='approved' THEN tj.invoice_lines ELSE '[]'::json END AS invoice_lines,
+              CASE WHEN tj.invoice_status='approved' THEN tj.invoice_lines ELSE '[]'::jsonb END AS invoice_lines,
               CASE WHEN tj.invoice_status='approved' THEN tj.total_cost ELSE NULL END AS invoice_total,
               CASE WHEN tj.invoice_status='approved' THEN 'approved' ELSE NULL END AS invoice_status
               ,(SELECT COALESCE(json_agg(json_build_object(
