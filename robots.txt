@@ -1,6 +1,48 @@
+# Public pages are available to search engines and AI answer-search crawlers.
+# Private administration, API and uploaded customer files remain restricted.
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /uploads/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /uploads/
+
+# Training crawler: opted out; this does not block OAI-SearchBot search crawling.
+User-agent: GPTBot
+Disallow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /uploads/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /uploads/
+
+# Training crawler: opted out while search crawlers remain allowed.
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /uploads/
+
 User-agent: *
 Allow: /
 Disallow: /admin.html
 Disallow: /api/
 Disallow: /uploads/
+
 Sitemap: https://noavaranservice.ir/sitemap.xml
