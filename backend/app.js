@@ -930,7 +930,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
       const job=q.rows[0];
       if(response==="confirmed"){
         if(job.fulfillment_type==="workshop_dropoff"||!job.estimated_visit_start||!job.estimated_visit_end){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"برای این مأموریت زمان مراجعه معتبری ثبت نشده است."});return true;}
-        const conflict=await client.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed') AND schedule_approved_at IS NOT NULL AND estimated_visit_start < $4::timestamptz AND estimated_visit_end > $3::timestamptz LIMIT 1`,[staff.id,appointment[1],job.estimated_visit_start,job.estimated_visit_end]);
+        const conflict=await client.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed') AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL AND estimated_visit_start < $4::timestamptz AND estimated_visit_end > $3::timestamptz LIMIT 1`,[staff.id,appointment[1],job.estimated_visit_start,job.estimated_visit_end]);
         if(conflict.rowCount){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"این زمان با مأموریت تأییدشده دیگری تداخل دارد؛ زمان دیگری پیشنهاد دهید."});return true;}
         await client.query(`UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1`,[appointment[1],staff.id]);
       }
@@ -1498,7 +1498,8 @@ async function handleAdminRoutes(req,res,pathName) {
       sendJson(res,409,{ok:false,error:'ابتدا سرویس‌کار را ارجاع دهید و منتظر تأیید زمان توسط او بمانید.'});return true;
     }
     const conflict=await pool.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2
-      AND status NOT IN ('cancelled','completed') AND schedule_approved_at IS NOT NULL
+      AND status NOT IN ('cancelled','completed')
+      AND estimated_visit_start IS NOT NULL AND estimated_visit_end IS NOT NULL
       AND estimated_visit_start < $4::timestamptz
       AND estimated_visit_end > $3::timestamptz LIMIT 1`,
       [assignment.rows[0].assigned_to_user_id,approveScheduleMatch[1],assignment.rows[0].estimated_visit_start,assignment.rows[0].estimated_visit_end]);
