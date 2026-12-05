@@ -2010,10 +2010,16 @@ async function createRequest(req, res) {
       .find(column => availableServiceColumns.has(column));
     let serviceId = null;
     if (serviceLabelColumn) {
-      const serviceResult = await client.query(
-        `SELECT id,service_operations,${serviceLabelColumn} AS service_title,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
-        [service]
-      );
+      const serviceById = /^id:(\d+)$/.exec(service);
+      const serviceResult = serviceById
+        ? await client.query(
+            `SELECT id,service_operations,${serviceLabelColumn} AS service_title,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE id = $1 LIMIT 1`,
+            [Number(serviceById[1])]
+          )
+        : await client.query(
+            `SELECT id,service_operations,${serviceLabelColumn} AS service_title,COALESCE(availability_status,CASE WHEN COALESCE(is_active,TRUE) THEN 'active' ELSE 'unavailable' END) AS availability_status,COALESCE(is_active,TRUE) AS is_active FROM services WHERE ${serviceLabelColumn} = $1 LIMIT 1`,
+            [service]
+          );
       if(serviceResult.rowCount){
         const serviceRow=serviceResult.rows[0];
         const state=serviceRow.availability_status;
