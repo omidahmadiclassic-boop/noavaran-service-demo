@@ -98,7 +98,7 @@ function renderJob(j){
  const submit=node("button","ارسال گزارش و فاکتور برای تأیید مدیر");submit.type="submit";const box=node("div");box.style.cssText="grid-column:1 / -1;width:100%;display:flex;justify-content:flex-end";box.append(submit);form.append(box);
  let invoiceCatalog=[];
  const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
- const recalc=()=>{let sum=0;itemsBox.querySelectorAll("[data-invoice-row]").forEach(row=>{const check=row.querySelector("[data-pick]");if(check.checked){const qty=Number(row.querySelector("[data-qty]").value||0),price=Number(row.querySelector("[data-unit]").value||0);sum+=qty*price;}});totalText.textContent="جمع فاکتور: "+money(sum);};
+ const recalc=()=>{let sum=0,labor=0,parts=0;itemsBox.querySelectorAll("[data-invoice-row]").forEach(row=>{const check=row.querySelector("[data-pick]");if(check.checked){const qty=Number(row.querySelector("[data-qty]").value||0),price=Number(row.querySelector("[data-unit]").value||0),amount=qty*price;sum+=amount;if(row.dataset.itemType==="labor")labor+=amount;else parts+=amount;}});totalText.textContent="اجرت: "+money(labor)+" | قطعات: "+money(parts)+" | جمع فاکتور: "+money(sum);};
  (async()=>{try{
    const data=await api("/technician/jobs/"+j.id+"/catalog");invoiceCatalog=data.prices||[];
    
