@@ -73,13 +73,16 @@ function renderJob(j){
   const start=node("button","شروع کار");start.className="";start.disabled=j.status==="in_progress";start.addEventListener("click",()=>changeStatus(j.id,"in_progress"));actions.append(start);
  }
  if(j.status==="in_progress"){
-  const done=node("button","علامت‌گذاری تکمیل");done.className="secondary";done.addEventListener("click",()=>changeStatus(j.id,"completed"));actions.append(done);
+  const done=node("button","علامت‌گذاری تکمیل");done.className="secondary";done.disabled=j.invoice_status!=="approved";
+  done.title=done.disabled?"ابتدا باید فاکتور توسط مدیر تأیید شود.":"فاکتور تأیید شده؛ امکان تکمیل مأموریت وجود دارد.";
+  done.addEventListener("click",()=>changeStatus(j.id,"completed"));actions.append(done);
  }
  const confirm=node("button","تأیید زمان پیشنهادی");confirm.className="secondary";confirm.addEventListener("click",()=>appointment(j.id,"confirmed"));actions.append(confirm);
  const reject=node("button","عدم پذیرش زمان");reject.className="danger";reject.addEventListener("click",()=>appointment(j.id,"rejected"));actions.append(reject);
  const propose=node("button","پیشنهاد زمان جایگزین");propose.className="secondary";propose.addEventListener("click",()=>proposeTime(j.id));actions.append(propose);card.append(actions);
  const hr=node("hr");hr.className="divider";card.append(hr);
- if(j.status!=="completed"){card.append(node("p",j.status==="in_progress"?"پس از پایان کار، وضعیت مأموریت را به «انجام شد» تغییر دهید؛ سپس فرم گزارش و فاکتور فعال می‌شود.":"برای ثبت گزارش و فاکتور، ابتدا زمان مأموریت باید تأیید و کار انجام شود.","muted"));return card;}
+ if(j.status==="completed"){card.append(node("p","این مأموریت تکمیل شده است. فاکتور تأییدشده برای مشتری نهایی شده است.","muted"));return card;}
+ if(j.status!=="in_progress"){card.append(node("p","برای ثبت گزارش و فاکتور، ابتدا زمان مأموریت باید تأیید و کار را شروع کنید.","muted"));return card;}
  const form=node("form",undefined,"grid");form.innerHTML="";
  const diagnosis=field("شرح عیب‌یابی","textarea"),work=field("اقدامات انجام‌شده","textarea"),note=field("توضیح برای مشتری","input");
  [diagnosis,work,note].forEach(x=>form.append(x.wrap));
@@ -127,6 +130,8 @@ function renderJob(j){
    addManual.setAttribute("type","button");addManual.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();const title=manualTitle.value.trim(),qty=Number(manualQty.value),unit=Number(manualPrice.value);if(title.length<2){message("نام خدمت یا قطعه را وارد کنید.");manualTitle.focus();return;}if(!Number.isFinite(qty)||qty<1||qty>1000||!Number.isFinite(unit)||unit<0){message("تعداد یا مبلغ واردشده معتبر نیست.");return;}const row=node("div","");row.dataset.invoiceRow="1";row.dataset.customTitle=title;row.style.cssText="display:grid;grid-template-columns:minmax(160px,1fr) 75px 120px auto;gap:8px;align-items:end;padding:9px 0;border-bottom:1px solid var(--line)";const choose=node("div",""),check=document.createElement("input");check.type="checkbox";check.dataset.pick="1";check.checked=true;check.style.width="auto";const label=node("label",title+" (دستی)");label.style.display="inline";label.style.marginRight="7px";choose.append(check,label);const qWrap=node("div",""),qLabel=node("label","تعداد"),qInput=document.createElement("input");qInput.type="number";qInput.min="1";qInput.step="1";qInput.value=String(qty);qInput.dataset.qty="1";qWrap.append(qLabel,qInput);const pWrap=node("div",""),pLabel=node("label","قیمت توافقی"),pInput=document.createElement("input");pInput.type="number";pInput.min="0";pInput.step="50000";pInput.value=String(unit);pInput.dataset.unit="1";pWrap.append(pLabel,pInput);const remove=node("button","حذف");remove.type="button";remove.className="danger";remove.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();row.remove();recalc();});check.addEventListener("change",recalc);qInput.addEventListener("input",recalc);pInput.addEventListener("input",recalc);row.append(choose,qWrap,pWrap,remove);manualBox.before(row);manualTitle.value="";manualQty.value="1";manualPrice.value="0";recalc();});
    oldLines.filter(line=>line.custom||line.customTitle).forEach(line=>{manualTitle.value=line.title||line.customTitle||"";manualQty.value=String(line.quantity||1);manualPrice.value=String(line.unitPrice??0);addManual.click();});
    if(saved?.invoice_status==="pending"||saved?.invoice_status==="approved"){form.querySelectorAll("input,textarea,button").forEach(control=>control.disabled=true);submit.disabled=true;}
+   if(saved?.invoice_status==="pending")submit.textContent="در انتظار بررسی مدیر";
+   else if(saved?.invoice_status==="approved")submit.textContent="فاکتور تأیید شده؛ منتظر تکمیل کار";
    if(!invoiceCatalog.length)invoiceStatus.textContent="برای این خدمت هنوز قلم قیمت ثبت نشده است؛ در صورت نیاز از گزینه افزودن قلم خارج از فهرست استفاده کنید.";else invoiceStatus.textContent="فقط اقلام قیمت‌گذاری‌شده مربوط به همین خدمت نمایش داده می‌شوند؛ برای جست‌وجو نام قلم را وارد کنید.";
    recalc();
  }catch(e){invoiceStatus.textContent=e.message;} })();
