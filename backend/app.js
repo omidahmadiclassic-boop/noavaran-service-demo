@@ -634,7 +634,7 @@ async function handleCustomerAuth(req, res, pathName) {
       const fullName = String(data.fullName || data.name || "").trim();
       const phone = normalizeMobile(data.phone);
       const password = String(data.password || "");
-      if (fullName.length < 2 || fullName.length > 150 || !/^09\d{9}$/.test(phone) ||
+      if (fullName.length < 2 || fullName.length > 150 || !isValidIranMobile(phone) ||
           password.length < 10 || password.length > 128) {
         sendJson(res, 400, { ok: false, error: "نام، شماره موبایل معتبر و رمز عبور حداقل ۱۰ کاراکتری وارد کنید." });
         return true;
