@@ -402,7 +402,7 @@ async function initializeDatabase() {
     ALTER TABLE services ADD COLUMN IF NOT EXISTS availability_status VARCHAR(24) NOT NULL DEFAULT 'active';
     UPDATE services SET availability_status=CASE WHEN COALESCE(is_active,TRUE)=FALSE THEN 'unavailable' ELSE COALESCE(NULLIF(availability_status,''),'active') END
       WHERE availability_status IS NULL OR availability_status='' OR (COALESCE(is_active,TRUE)=FALSE AND availability_status='active');
-    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_start TIMESTAMPTZ;
+    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_start TIMESTAMPTZ;\n    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_latitude DOUBLE PRECISION;\n    ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_longitude DOUBLE PRECISION;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS customer_preferred_visit_end TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_start TIMESTAMPTZ;
     ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS estimated_visit_end TIMESTAMPTZ;
@@ -1771,7 +1771,7 @@ async function createRequest(req, res) {
     const city = String(data.city || "").trim();
     const description = String(data.description || "").trim();
     const fulfillmentType = String(data.fulfillmentType || "customer_visit") === "workshop_dropoff" ? "workshop_dropoff" : "customer_visit";
-    const address = String(data.address || "").trim();
+    const address = String(data.address || "").trim();\n    const latitude=data.latitude===""||data.latitude==null?null:Number(data.latitude),longitude=data.longitude===""||data.longitude==null?null:Number(data.longitude);\n    if((latitude===null)!==(longitude===null)||(latitude!==null&&(!Number.isFinite(latitude)||latitude < -90||latitude > 90))||(longitude!==null&&(!Number.isFinite(longitude)||longitude < -180||longitude > 180)))throw new Error("موقعیت مکانی معتبر نیست؛ عرض و طول جغرافیایی باید با هم ثبت شوند.");
     const preferredVisitStart=data.preferredVisitStart?new Date(data.preferredVisitStart):null;
     if(data.preferredVisitStart&&(!Number.isFinite(preferredVisitStart.getTime())||preferredVisitStart.getTime()<Date.now()-60000)) throw new Error("زمان پیشنهادی باید تاریخ و ساعت معتبری در آینده باشد.");
     const preferredVisitEnd=preferredVisitStart?new Date(preferredVisitStart.getTime()+2*60*60*1000):null;
@@ -1845,10 +1845,10 @@ async function createRequest(req, res) {
     const trackingCode = `NS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const requestResult = await client.query(
       `INSERT INTO service_requests
-         (tracking_code, customer_id, service_id, description, status, fulfillment_type, customer_preferred_visit_start, customer_preferred_visit_end)
-       VALUES($1, $2, $3, $4, 'pending', $5, $6, $7)
+         (tracking_code, customer_id, service_id, description, status, fulfillment_type, customer_preferred_visit_start, customer_preferred_visit_end, customer_latitude, customer_longitude)
+       VALUES($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9)
        RETURNING id, tracking_code, created_at`,
-      [trackingCode, customerId, serviceId, description || null, fulfillmentType, preferredVisitStart, preferredVisitEnd]
+      [trackingCode, customerId, serviceId, description || null, fulfillmentType, preferredVisitStart, preferredVisitEnd, latitude, longitude]
     );
     const request = requestResult.rows[0];
 
