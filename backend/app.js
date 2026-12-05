@@ -952,8 +952,12 @@ async function handleTechnicianRoutes(req,res,pathName) {
     const d=JSON.parse(await readBody(req)||"{}"),diagnosis=String(d.diagnosis||"").trim(),workDone=String(d.workDone||"").trim(),customerNote=String(d.customerNote||"").trim();
     const requested=Array.isArray(d.invoiceLines)?d.invoiceLines.slice(0,100):[];
     if(diagnosis.length>5000||workDone.length>5000||customerNote.length>1000||!requested.length){sendJson(res,400,{ok:false,error:"شرح گزارش و حداقل یک ردیف فاکتور را ثبت کنید."});return true;}
-    const own=await pool.query("SELECT service_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[report[1],staff.id]);
+    const own=await pool.query("SELECT service_id,status FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[report[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+    if(own.rows[0].status!=="completed"){sendJson(res,409,{ok:false,error:"گزارش و فاکتور فقط پس از ثبت وضعیت «انجام شد» قابل ارسال است."});return true;}
+    const existingReport=await pool.query("SELECT invoice_status FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[report[1],staff.id]);
+    if(existingReport.rowCount&&existingReport.rows[0].invoice_status==="pending"){sendJson(res,409,{ok:false,error:"فاکتور شما در انتظار بررسی مدیر است؛ تا اعلام نتیجه امکان ارسال مجدد وجود ندارد."});return true;}
+    if(existingReport.rowCount&&existingReport.rows[0].invoice_status==="approved"){sendJson(res,409,{ok:false,error:"فاکتور قبلاً تأیید شده و قابل ویرایش نیست."});return true;}
     const catalogIds=[...new Set(requested.filter(x=>!String(x.customTitle||"").trim()).map(x=>Number(x.priceId)).filter(x=>Number.isSafeInteger(x)&&x>0))];
     const customRows=requested.filter(x=>String(x.customTitle||"").trim());
     if(catalogIds.length+customRows.length!==requested.length){sendJson(res,400,{ok:false,error:"اقلام فاکتور معتبر نیستند."});return true;}
@@ -982,7 +986,8 @@ async function handleTechnicianRoutes(req,res,pathName) {
       await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_invoice_submitted','service_request',$2,$3::jsonb)",[staff.id,report[1],JSON.stringify({total,lines:lines.length})]);
       await client.query("COMMIT");
     }catch(e){try{await client.query("ROLLBACK")}catch{};throw e;}finally{client.release();}
-    sendJson(res,200,{ok:true,message:"گزارش و فاکتور برای تأیید مدیر ارسال شد.",total,invoiceStatus:"pending"});return true;
+    await createStaffNotifications(Number(report[1]),"فاکتور جدید برای بررسی",`فاکتور مأموریت ${report[1]} با مبلغ ${total.toLocaleString("fa-IR")} تومان برای بررسی ثبت شد.`,"invoice_pending");
+    sendJson(res,200,{ok:true,message:"فاکتور برای تأیید مدیر ارسال شد.",total,invoiceStatus:"pending"});return true;
   }
   const status=pathName.match(/\/technician\/jobs\/([0-9]+)\/status$/);
   if(req.method==="POST"&&status){
@@ -990,11 +995,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
     if(!["in_progress","completed"].includes(next)){sendJson(res,400,{ok:false,error:"وضعیت مجاز نیست."});return true;}
     const own=await pool.query("SELECT id,status,tracking_code,customer_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[status[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-    if(next==="completed"){
-      const reportRow=await pool.query("SELECT id,invoice_status FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[status[1],staff.id]);
-      if(!reportRow.rowCount){sendJson(res,409,{ok:false,error:"ابتدا گزارش تعمیر و فاکتور را ثبت کنید."});return true;}
-      if(reportRow.rows[0].invoice_status!=="approved"){sendJson(res,409,{ok:false,error:"پس از ثبت فاکتور باید مدیر آن را تأیید کند؛ سپس می‌توانید مأموریت را تکمیل کنید."});return true;}
-    }
+    if(next==="completed"&&own.rows[0].status!=="in_progress"){sendJson(res,409,{ok:false,error:"ابتدا مأموریت را شروع کنید؛ سپس می‌توانید آن را تکمیل کنید."});return true;}
     const client=await pool.connect();
     try{
       await client.query("BEGIN");
@@ -1433,6 +1434,18 @@ async function handleAdminRoutes(req,res,pathName) {
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی گزارش فعالیت‌ها را می‌بیند.'});return true;}
     const q=await pool.query("SELECT a.id,a.action,a.entity_type,a.entity_id,a.details,a.created_at,u.full_name AS actor_name,u.phone AS actor_phone,COALESCE(a.details->>'trackingCode',sr.tracking_code) AS tracking_code FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id LEFT JOIN service_requests sr ON a.entity_type='service_request' AND sr.id::text=a.entity_id::text ORDER BY a.created_at DESC LIMIT 300");
     sendJson(res,200,{ok:true,reports:q.rows});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/invoices")){
+    if(!["owner","admin"].includes(admin.role)){sendJson(res,403,{ok:false,error:"دسترسی مشاهده فاکتورها ندارید."});return true;}
+    const q=await pool.query(`SELECT tj.request_id,tj.invoice_status,tj.invoice_lines,tj.total_cost,tj.diagnosis,tj.work_done,tj.customer_note,tj.invoice_review_note,tj.invoice_submitted_at,tj.invoice_reviewed_at,
+      r.tracking_code,r.status AS request_status,r.service_id,c.full_name,c.phone,
+      COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
+      u.full_name AS technician_name
+      FROM technician_job_reports tj JOIN service_requests r ON r.id=tj.request_id
+      LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN services s ON s.id=r.service_id
+      LEFT JOIN users u ON u.id=tj.technician_id
+      ORDER BY CASE tj.invoice_status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END,tj.invoice_submitted_at DESC NULLS LAST LIMIT 500`);
+    sendJson(res,200,{ok:true,invoices:q.rows});return true;
   }
   const invoiceDecisionMatch=pathName.match(/\/admin\/requests\/([0-9]+)\/invoice\/decision$/);
   if(req.method==="POST"&&invoiceDecisionMatch){
