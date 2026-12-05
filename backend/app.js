@@ -1767,6 +1767,24 @@ async function handleAdminRoutes(req,res,pathName) {
       "UPDATE service_prices SET item_title=$2,item_type=$3,min_price=$4,max_price=$5,currency=$6,note=$7,is_active=COALESCE($8,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
       [priceUpdateMatch[1],title,itemType,min,max,String(d.currency||"IRT").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
     );
+    if(q.rowCount){
+      await pool.query(`WITH normalized AS (
+        SELECT tj.request_id,
+          jsonb_agg(
+            CASE WHEN line->>'priceId'=$1 THEN line||jsonb_build_object('itemType',$2)
+                 WHEN NOT (line ? 'itemType') THEN line||jsonb_build_object('itemType','part')
+                 ELSE line END ORDER BY ord
+          ) AS invoice_lines
+        FROM technician_job_reports tj
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(tj.invoice_lines,'[]'::jsonb)) WITH ORDINALITY AS e(line,ord)
+        GROUP BY tj.request_id
+      )
+      UPDATE technician_job_reports tj SET invoice_lines=n.invoice_lines,
+        labor_cost=COALESCE((SELECT SUM((entry->>'lineTotal')::numeric) FROM jsonb_array_elements(n.invoice_lines) AS x(entry) WHERE entry->>'itemType'='labor'),0),
+        parts_cost=COALESCE((SELECT SUM((entry->>'lineTotal')::numeric) FROM jsonb_array_elements(n.invoice_lines) AS x(entry) WHERE entry->>'itemType'='part'),0),
+        updated_at=NOW()
+      FROM normalized n WHERE n.request_id=tj.request_id`,[String(priceUpdateMatch[1]),itemType]);
+    }
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
   }
   const priceDeleteMatch=pathName.match(new RegExp("/admin/prices/([0-9]+)$"));
