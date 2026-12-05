@@ -164,7 +164,7 @@ let invoiceLines=r.technician_invoice_lines||[];if(typeof invoiceLines==="string
 if(Array.isArray(invoiceLines)&&invoiceLines.length){
  box.append(node("h4","جزئیات فاکتور سرویس‌کار"));
  const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
- invoiceLines.forEach(line=>box.append(node("p",(line.title||"قلم خدمت")+" | تعداد: "+line.quantity+" | فی: "+money(line.unitPrice)+" | جمع: "+money(line.lineTotal))));
+ invoiceLines.forEach(line=>box.append(node("p",(line.title||"قلم خدمت")+" ("+(line.itemType==="labor"?"اجرت":"قطعه")+") | تعداد: "+line.quantity+" | فی: "+money(line.unitPrice)+" | جمع: "+money(line.lineTotal))));
  box.append(node("p","وضعیت فاکتور: "+(({pending:"در انتظار تأیید مدیر",approved:"تأیید شده",rejected:"رد شده؛ نیازمند اصلاح",draft:"پیش‌نویس"})[r.technician_invoice_status]||"ثبت نشده")));
  box.append(node("p","مبلغ کل: "+money(r.technician_total_cost)));
  if(r.technician_invoice_review_note)box.append(node("p","توضیح بررسی: "+r.technician_invoice_review_note));
