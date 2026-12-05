@@ -1347,7 +1347,7 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   if(req.method==='GET'&&pathName.endsWith('/admin/reports')){
     if(!isOwner){sendJson(res,403,{ok:false,error:'فقط مدیر اصلی گزارش فعالیت‌ها را می‌بیند.'});return true;}
-    const q=await pool.query("SELECT a.id,a.action,a.entity_type,a.entity_id,a.details,a.created_at,u.full_name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 300");
+    const q=await pool.query("SELECT a.id,a.action,a.entity_type,a.entity_id,a.details,a.created_at,u.full_name AS actor_name,u.phone AS actor_phone,COALESCE(a.details->>'trackingCode',sr.tracking_code) AS tracking_code FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id LEFT JOIN service_requests sr ON a.entity_type='service_request' AND sr.id::text=a.entity_id::text ORDER BY a.created_at DESC LIMIT 300");
     sendJson(res,200,{ok:true,reports:q.rows});return true;
   }
   const approveScheduleMatch=pathName.match(new RegExp('/admin/requests/([0-9]+)/approve-schedule$'));
