@@ -92,6 +92,20 @@ function init(root){
       box.append(link);
     });
   }
+  function appLaunchers(){
+    const box=root.querySelector("[data-location-links]");
+    if(!box)return;
+    if(box.querySelector("[data-location-apps]"))return;
+    const group=document.createElement("div");group.dataset.locationApps="1";
+    group.style.cssText="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0";
+    [["باز کردن نشان","https://neshan.org/maps"],["باز کردن بلد","https://balad.ir"],["باز کردن Waze","https://waze.com/live-map/"]].forEach(([label,href])=>{
+      const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=label;
+      a.style.cssText="display:inline-block;padding:8px 11px;border:1px solid #9bb9c7;border-radius:9px;color:#087f8b;text-decoration:none;font-size:12px";
+      group.append(a);
+    });
+    box.append(group);
+  }
+  appLaunchers();
   const parseButton=root.querySelector("[data-parse-location-url]");
   if(parseButton)parseButton.addEventListener("click",()=>{
     const point=parse(url?.value);
