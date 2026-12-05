@@ -807,7 +807,7 @@ async function handleCustomerAuth(req, res, pathName) {
     }
     const result = await pool.query(
       `SELECT r.id, r.tracking_code, r.status, r.description, r.created_at, r.fulfillment_type,
-              r.customer_preferred_visit_start,r.customer_preferred_visit_end,r.estimated_visit_start, r.estimated_visit_end, r.estimated_duration,
+              r.customer_preferred_visit_start,r.customer_preferred_visit_end,r.estimated_visit_start,r.estimated_visit_end,r.schedule_approved_at,r.estimated_duration,
               r.estimated_completion, r.schedule_note,
               COALESCE(to_jsonb(s)->>'title_fa', to_jsonb(s)->>'title',
                        to_jsonb(s)->>'name', to_jsonb(s)->>'service_name') AS service_title,
@@ -896,11 +896,18 @@ async function handleTechnicianRoutes(req,res,pathName) {
   if(req.method==="GET"&&(pathName.endsWith("/technician/jobs")||pathName.endsWith("/technician/schedule"))){
     const q=await pool.query(`SELECT r.id,r.tracking_code,r.status,r.description,r.created_at,r.fulfillment_type,
       r.estimated_visit_start,r.estimated_visit_end,r.estimated_duration,r.schedule_note,
-      r.customer_latitude,r.customer_longitude,tj.invoice_status,
-      c.full_name AS customer_name,c.phone AS customer_phone,c.city,c.address,
+      r.schedule_approved_at,tj.invoice_status,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN r.customer_latitude END AS customer_latitude,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN r.customer_longitude END AS customer_longitude,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.full_name END AS customer_name,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.phone END AS customer_phone,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.city END AS city,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.address END AS address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
-      COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'mimeType',a.mime_type,'url','/api/v1/admin/attachments/'||a.id))
-        FROM request_attachments a WHERE a.request_id=r.id),'[]'::json) AS attachments,
+      CASE WHEN r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff'
+        THEN COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'mimeType',a.mime_type,'url','/api/v1/admin/attachments/'||a.id))
+          FROM request_attachments a WHERE a.request_id=r.id),'[]'::json)
+        ELSE '[]'::json END AS attachments,
       sr.response_status AS appointment_response,sr.proposed_start,sr.proposed_end,sr.note AS technician_response_note
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN technician_job_reports tj ON tj.request_id=r.id AND tj.technician_id=$1
@@ -909,35 +916,39 @@ async function handleTechnicianRoutes(req,res,pathName) {
       ORDER BY r.estimated_visit_start NULLS LAST,r.created_at DESC LIMIT 300`,[staff.id]);
     sendJson(res,200,{ok:true,jobs:q.rows});return true;
   }
-  const appointment=pathName.match(/\/technician\/jobs\/([0-9]+)\/appointment$/);
+  const appointment=pathName.match(new RegExp("/technician/jobs/([0-9]+)/appointment$"));
   if(req.method==="POST"&&appointment){
     const d=JSON.parse(await readBody(req)||"{}"),response=String(d.response||"");
     const allowed=["confirmed","rejected","counter_proposed"];
     const start=d.proposedStart?new Date(d.proposedStart):null,end=d.proposedEnd?new Date(d.proposedEnd):null;
-    if(!allowed.includes(response)||(response==="counter_proposed"&&(!start||!end||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start))||String(d.note||"").length>1000){
-      sendJson(res,400,{ok:false,error:"پاسخ یا زمان پیشنهادی معتبر نیست."});return true;
-    }
-    const client=await pool.connect();
-    let q;
+    if(!allowed.includes(response)||(response==="counter_proposed"&&(!start||!end||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||start.getTime()<=Date.now()||end<=start))||String(d.note||"").length>1000){sendJson(res,400,{ok:false,error:"پاسخ یا زمان پیشنهادی معتبر نیست."});return true;}
+    const client=await pool.connect();let q;
     try{
       await client.query("BEGIN");
-      q=await client.query("SELECT id,tracking_code,assigned_to_user_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2 FOR UPDATE",[appointment[1],staff.id]);
+      q=await client.query(`SELECT r.id,r.tracking_code,r.assigned_to_user_id,r.fulfillment_type,r.estimated_visit_start,r.estimated_visit_end,r.customer_id,c.phone,c.full_name FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id WHERE r.id=$1 AND r.assigned_to_user_id=$2 FOR UPDATE OF r`,[appointment[1],staff.id]);
       if(!q.rowCount){await client.query("ROLLBACK");sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-      await client.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,
-        response_status=EXCLUDED.response_status,proposed_start=EXCLUDED.proposed_start,proposed_end=EXCLUDED.proposed_end,
-        note=EXCLUDED.note,updated_at=NOW()`,[appointment[1],staff.id,response,start,end,String(d.note||"").slice(0,1000)]);
-      if(response==="rejected"){
-        await client.query(`UPDATE service_requests SET assigned_to_user_id=NULL,schedule_approved_at=NULL,schedule_approved_by=NULL,
-          updated_at=NOW() WHERE id=$1 AND assigned_to_user_id=$2`,[appointment[1],staff.id]);
+      const job=q.rows[0];
+      if(response==="confirmed"){
+        if(job.fulfillment_type==="workshop_dropoff"||!job.estimated_visit_start||!job.estimated_visit_end){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"برای این مأموریت زمان مراجعه معتبری ثبت نشده است."});return true;}
+        const conflict=await client.query(`SELECT id FROM service_requests WHERE assigned_to_user_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed') AND schedule_approved_at IS NOT NULL AND estimated_visit_start < $4::timestamptz AND estimated_visit_end > $3::timestamptz LIMIT 1`,[staff.id,appointment[1],job.estimated_visit_start,job.estimated_visit_end]);
+        if(conflict.rowCount){await client.query("ROLLBACK");sendJson(res,409,{ok:false,error:"این زمان با مأموریت تأییدشده دیگری تداخل دارد؛ زمان دیگری پیشنهاد دهید."});return true;}
+        await client.query(`UPDATE service_requests SET schedule_approved_at=NOW(),schedule_approved_by=$2,schedule_rejected_at=NULL,schedule_rejected_by=NULL,schedule_rejection_note=NULL,status=CASE WHEN status='pending' THEN 'approved' ELSE status END,updated_at=NOW() WHERE id=$1`,[appointment[1],staff.id]);
       }
+      await client.query(`INSERT INTO technician_schedule_responses(request_id,technician_id,response_status,proposed_start,proposed_end,note,updated_at) VALUES($1,$2,$3,$4,$5,$6,NOW()) ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,response_status=EXCLUDED.response_status,proposed_start=EXCLUDED.proposed_start,proposed_end=EXCLUDED.proposed_end,note=EXCLUDED.note,updated_at=NOW()`,[appointment[1],staff.id,response,start,end,String(d.note||"").slice(0,1000)]);
+      if(response==="rejected")await client.query(`UPDATE service_requests SET assigned_to_user_id=NULL,schedule_approved_at=NULL,schedule_approved_by=NULL,updated_at=NOW() WHERE id=$1 AND assigned_to_user_id=$2`,[appointment[1],staff.id]);
       await client.query("COMMIT");
-    }catch(e){await client.query("ROLLBACK");throw e;}
-    finally{client.release();}
-
-    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) SELECT 'staff',u.id,$1,'technician_schedule_response',$2,$3 FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name IN ('owner','admin')",[appointment[1],"پاسخ سرویس‌کار به زمان مأموریت",response==="confirmed"?"سرویس‌کار زمان پیشنهادی را تأیید کرد.":response==="rejected"?"سرویس‌کار مأموریت را نپذیرفت؛ ارجاع برداشته شد و درخواست برای ارجاع مجدد آزاد است.":"سرویس‌کار زمان دیگری پیشنهاد کرده است."]);
-    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_schedule_response','service_request',$2,$3::jsonb)",[staff.id,appointment[1],JSON.stringify({response,note:d.note||"",proposedStart:start,proposedEnd:end,assignmentRemoved:response==="rejected"})]);
-    sendJson(res,200,{ok:true,message:"پاسخ شما برای مدیریت ارسال شد."});return true;
+    }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+    if(response==="confirmed"&&q.rows[0].customer_id){
+      const fmt=new Intl.DateTimeFormat("fa-IR-u-ca-persian",{timeZone:"Asia/Tehran",dateStyle:"full",timeStyle:"short"});
+      const visitWindow=fmt.format(new Date(q.rows[0].estimated_visit_start))+" تا "+fmt.format(new Date(q.rows[0].estimated_visit_end));
+      const customerMessage="سرویس‌کار زمان مراجعه را تأیید کرد. لطفاً در بازه زیر در محل حضور داشته باشید: "+visitWindow;
+      await createCustomerNotification(q.rows[0].customer_id,Number(appointment[1]),"زمان مراجعه تأیید شد",customerMessage,"schedule_approved");
+      sendTemplatedSms(q.rows[0].phone,"approved",{trackingCode:q.rows[0].tracking_code,name:q.rows[0].full_name,note:customerMessage},Number(appointment[1])).catch(()=>{});
+    }
+    const staffMessage=response==="confirmed"?"سرویس‌کار زمان را تأیید کرد؛ اطلاعات تماس و نشانی مشتری برای او فعال شد و مشتری نیز مطلع شد.":response==="rejected"?"سرویس‌کار مأموریت را نپذیرفت؛ ارجاع برداشته شد و درخواست برای ارجاع مجدد آزاد است.":"سرویس‌کار زمان دیگری پیشنهاد کرده است؛ زمان پیشنهادی را بررسی و در صورت لزوم اصلاح کنید.";
+    await pool.query("INSERT INTO notifications(recipient_type,recipient_user_id,request_id,notification_type,title,body) SELECT 'staff',u.id,$1,'technician_schedule_response',$2,$3 FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.is_active=TRUE AND r.name IN ('owner','admin')",[appointment[1],"پاسخ سرویس‌کار به زمان مأموریت",staffMessage]);
+    await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_schedule_response','service_request',$2,$3::jsonb)",[staff.id,appointment[1],JSON.stringify({response,note:d.note||"",proposedStart:start,proposedEnd:end,customerNotified:response==="confirmed",assignmentRemoved:response==="rejected"})]);
+    sendJson(res,200,{ok:true,message:response==="confirmed"?"زمان مراجعه قطعی شد؛ اطلاعات مشتری در دسترس شما قرار گرفت و مشتری مطلع شد.":response==="rejected"?"مأموریت رد شد و برای ارجاع مجدد آزاد شد.":"زمان جایگزین برای مدیریت ارسال شد."});return true;
   }
   const invoiceCatalog=pathName.match(/\/technician\/jobs\/([0-9]+)\/catalog$/);
   if(req.method==="GET"&&invoiceCatalog){
