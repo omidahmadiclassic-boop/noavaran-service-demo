@@ -239,6 +239,7 @@ async function initializeDatabase() {
       id BIGSERIAL PRIMARY KEY,
       service_id BIGINT NOT NULL,
       item_title VARCHAR(200) NOT NULL,
+      item_type VARCHAR(20) NOT NULL DEFAULT 'part',
       min_price NUMERIC(14,2),
       max_price NUMERIC(14,2),
       currency VARCHAR(10) NOT NULL DEFAULT 'IRR',
@@ -249,6 +250,7 @@ async function initializeDatabase() {
       CHECK (max_price IS NULL OR max_price >= 0),
       CHECK (min_price IS NULL OR max_price IS NULL OR min_price <= max_price)
     );
+    ALTER TABLE service_prices ADD COLUMN IF NOT EXISTS item_type VARCHAR(20) NOT NULL DEFAULT 'part';
     CREATE TABLE IF NOT EXISTS telegram_users (
       id BIGSERIAL PRIMARY KEY,
       chat_id BIGINT NOT NULL UNIQUE,
@@ -954,7 +956,7 @@ async function handleTechnicianRoutes(req,res,pathName) {
   if(req.method==="GET"&&invoiceCatalog){
     const own=await pool.query("SELECT r.service_id,COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name',to_jsonb(s)->>'service_title',to_jsonb(s)->>'label') AS service_title FROM service_requests r LEFT JOIN services s ON s.id=r.service_id WHERE r.id=$1 AND r.assigned_to_user_id=$2",[invoiceCatalog[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-    const prices=await pool.query("SELECT id,item_title,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE ORDER BY item_title",[own.rows[0].service_id]);
+    const prices=await pool.query("SELECT id,item_title,item_type,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE ORDER BY item_title",[own.rows[0].service_id]);
     const service={id:own.rows[0].service_id,title:own.rows[0].service_title||"خدمت ثبت‌شده"};
     const reportRow=await pool.query("SELECT diagnosis,work_done,customer_note,invoice_lines,invoice_status,total_cost FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[invoiceCatalog[1],staff.id]);
     sendJson(res,200,{ok:true,service,prices:prices.rows,report:reportRow.rows[0]||null});return true;
@@ -973,28 +975,29 @@ async function handleTechnicianRoutes(req,res,pathName) {
     const catalogIds=[...new Set(requested.filter(x=>!String(x.customTitle||"").trim()).map(x=>Number(x.priceId)).filter(x=>Number.isSafeInteger(x)&&x>0))];
     const customRows=requested.filter(x=>String(x.customTitle||"").trim());
     if(catalogIds.length+customRows.length!==requested.length){sendJson(res,400,{ok:false,error:"اقلام فاکتور معتبر نیستند."});return true;}
-    const catalog=await pool.query("SELECT id,item_title,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE AND id=ANY($2::bigint[])",[own.rows[0].service_id,catalogIds]);
+    const catalog=await pool.query("SELECT id,item_title,item_type,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE AND id=ANY($2::bigint[])",[own.rows[0].service_id,catalogIds]);
     if(catalog.rowCount!==catalogIds.length){sendJson(res,400,{ok:false,error:"یکی از خدمات یا قطعات انتخاب‌شده دیگر فعال یا معتبر نیست."});return true;}
-    const byId=new Map(catalog.rows.map(x=>[String(x.id),x]));const lines=[];let total=0;
+    const byId=new Map(catalog.rows.map(x=>[String(x.id),x]));const lines=[];let total=0,laborCost=0,partsCost=0;
     for(const item of requested){
       const customTitle=String(item.customTitle||"").trim(),price=customTitle?null:byId.get(String(Number(item.priceId))),quantity=Number(item.quantity),unitPrice=Number(item.unitPrice);
-      if((!customTitle&&!price)||(customTitle.length>180)||!Number.isFinite(quantity)||quantity<=0||quantity>1000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>100000000000){sendJson(res,400,{ok:false,error:"عنوان، تعداد یا مبلغ یکی از ردیف‌های فاکتور معتبر نیست."});return true;}
+      const itemType=customTitle?String(item.itemType||""):String(price?.item_type||"part");
+      if((!customTitle&&!price)||(customTitle.length>180)||!["labor","part"].includes(itemType)||!Number.isFinite(quantity)||quantity<=0||quantity>1000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>100000000000){sendJson(res,400,{ok:false,error:"عنوان، نوع قلم، تعداد یا مبلغ یکی از ردیف‌های فاکتور معتبر نیست."});return true;}
       const min=price&&price.min_price!==null?Number(price.min_price):null,max=price&&price.max_price!==null?Number(price.max_price):null;
       if(price&&min!==null&&max!==null&&min===max&&Math.abs(unitPrice-min)>0.01){sendJson(res,400,{ok:false,error:"قیمت این قلم ثابت است و امکان تغییر آن وجود ندارد."});return true;}
       if(price&&((min!==null&&unitPrice<min-0.01)||(max!==null&&unitPrice>max+0.01))){sendJson(res,400,{ok:false,error:"قیمت توافقی باید در محدوده قیمت ثبت‌شده مدیر باشد."});return true;}
-      const lineTotal=Math.round(quantity*unitPrice*100)/100;total+=lineTotal;
-      lines.push({...(customTitle?{custom:true,title:customTitle}:{priceId:price.id,title:price.item_title}),quantity,unitPrice,lineTotal,currency:price?.currency||"IRT",pricingMode:customTitle?"manager_review":min!==null&&max!==null&&min===max?"fixed":"negotiable"});
+      const lineTotal=Math.round(quantity*unitPrice*100)/100;total+=lineTotal;if(itemType==="labor")laborCost+=lineTotal;else partsCost+=lineTotal;
+      lines.push({...(customTitle?{custom:true,title:customTitle}:{priceId:price.id,title:price.item_title}),itemType,quantity,unitPrice,lineTotal,currency:price?.currency||"IRT",pricingMode:customTitle?"manager_review":min!==null&&max!==null&&min===max?"fixed":"negotiable"});
     }
     total=Math.round(total*100)/100;const client=await pool.connect();
     try{
       await client.query("BEGIN");
       await client.query(`INSERT INTO technician_job_reports(request_id,technician_id,diagnosis,work_done,parts_used,labor_cost,parts_cost,total_cost,customer_note,invoice_lines,invoice_status,invoice_review_note,invoice_submitted_at,invoice_reviewed_at,invoice_reviewed_by,updated_at)
-        VALUES($1,$2,$3,$4,$5::jsonb,0,0,$6,$7,$5::jsonb,'pending','',NOW(),NULL,NULL,NOW())
+        VALUES($1,$2,$3,$4,$8::jsonb,$9,$10,$6,$7,$5::jsonb,'pending','',NOW(),NULL,NULL,NOW())
         ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,diagnosis=EXCLUDED.diagnosis,work_done=EXCLUDED.work_done,
-        parts_used=EXCLUDED.parts_used,labor_cost=0,parts_cost=0,total_cost=EXCLUDED.total_cost,customer_note=EXCLUDED.customer_note,
+        parts_used=EXCLUDED.parts_used,labor_cost=EXCLUDED.labor_cost,parts_cost=EXCLUDED.parts_cost,total_cost=EXCLUDED.total_cost,customer_note=EXCLUDED.customer_note,
         invoice_lines=EXCLUDED.invoice_lines,invoice_status='pending',invoice_review_note='',invoice_submitted_at=NOW(),
         invoice_reviewed_at=NULL,invoice_reviewed_by=NULL,updated_at=NOW()`,
-        [report[1],staff.id,diagnosis,workDone,JSON.stringify(lines),total,customerNote]);
+        [report[1],staff.id,diagnosis,workDone,JSON.stringify(lines.filter(x=>x.itemType==="part")),total,customerNote,JSON.stringify(lines.filter(x=>x.itemType==="part")),laborCost,partsCost]);
       await client.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_invoice_submitted','service_request',$2,$3::jsonb)",[staff.id,report[1],JSON.stringify({total,lines:lines.length})]);
       await client.query("COMMIT");
     }catch(e){try{await client.query("ROLLBACK")}catch{};throw e;}finally{client.release();}
@@ -1753,16 +1756,16 @@ async function handleAdminRoutes(req,res,pathName) {
       if(q.rowCount)await audit("price_visibility_changed","service_price",Number(priceUpdateMatch[1]),{isActive:q.rows[0].is_active});
       sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),isActive:q.rows[0]?.is_active});return true;
     }
-    const title=String(d.itemTitle||"").trim();
+    const title=String(d.itemTitle||"").trim(),itemType=String(d.itemType||"part");
     const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice);
     const max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
-    if(!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+    if(!title||title.length>200||!["labor","part"].includes(itemType)||(min!==null&&(!Number.isFinite(min)||min<0))||
       (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
       sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
     }
     const q=await pool.query(
-      "UPDATE service_prices SET item_title=$2,min_price=$3,max_price=$4,currency=$5,note=$6,is_active=COALESCE($7,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
-      [priceUpdateMatch[1],title,min,max,String(d.currency||"IRT").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
+      "UPDATE service_prices SET item_title=$2,item_type=$3,min_price=$4,max_price=$5,currency=$6,note=$7,is_active=COALESCE($8,is_active),updated_at=NOW() WHERE id=$1 RETURNING id",
+      [priceUpdateMatch[1],title,itemType,min,max,String(d.currency||"IRT").slice(0,10),String(d.note||"").slice(0,1000),typeof d.isActive==="boolean"?d.isActive:null]
     );
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount),priceId:q.rows[0]?.id});return true;
   }
@@ -1777,14 +1780,14 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,200,{ok:true,prices:q.rows});return true;
   }
   if(req.method==="POST"&&pathName.endsWith("/admin/prices")){
-    const d=JSON.parse(await readBody(req)||"{}"),title=String(d.itemTitle||"").trim();
+    const d=JSON.parse(await readBody(req)||"{}"),title=String(d.itemTitle||"").trim(),itemType=String(d.itemType||"part");
     const min=d.minPrice===""||d.minPrice==null?null:Number(d.minPrice),max=d.maxPrice===""||d.maxPrice==null?null:Number(d.maxPrice);
-    if(!Number.isInteger(Number(d.serviceId))||!title||title.length>200||(min!==null&&(!Number.isFinite(min)||min<0))||
+    if(!Number.isInteger(Number(d.serviceId))||!title||title.length>200||!["labor","part"].includes(itemType)||(min!==null&&(!Number.isFinite(min)||min<0))||
       (max!==null&&(!Number.isFinite(max)||max<0))||(min!==null&&max!==null&&min>max)){
       sendJson(res,400,{ok:false,error:"اطلاعات قیمت معتبر نیست."});return true;
     }
-    const q=await pool.query("INSERT INTO service_prices(service_id,item_title,min_price,max_price,currency,note) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
-      [Number(d.serviceId),title,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]);
+    const q=await pool.query("INSERT INTO service_prices(service_id,item_title,item_type,min_price,max_price,currency,note) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+      [Number(d.serviceId),title,itemType,min,max,String(d.currency||"IRR").slice(0,10),String(d.note||"").slice(0,1000)]);
     sendJson(res,201,{ok:true,price:q.rows[0]});return true;
   }
   sendJson(res,404,{ok:false,error:"مسیر مدیریت پیدا نشد."});return true;
