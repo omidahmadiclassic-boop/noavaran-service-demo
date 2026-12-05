@@ -52,7 +52,7 @@ async function loadJobs(){const d=await api("/technician/jobs");const jobs=d.job
 function renderJob(j){
  const card=node("article",undefined,"card"),head=node("div",undefined,"jobhead"),title=node("h3",j.service_title||"درخواست خدمات","jobtitle"),pill=node("span",status(j.status),"pill");head.append(title,pill);card.append(head);
  const details=node("div",undefined,"detail");
- [["کد پیگیری",j.tracking_code],["مشتری",j.customer_name],["تماس",j.customer_phone],["شهر",j.city],["نشانی",j.address],["زمان مراجعه",j.estimated_visit_start?date(j.estimated_visit_start)+" تا "+date(j.estimated_visit_end):"تعیین نشده"],["وضعیت",status(j.status)]].forEach(([k,v])=>{const p=node("p");const b=node("b",k+" : ");p.append(b,document.createTextNode(v||"—"));details.append(p);});
+ [["کد پیگیری",j.tracking_code],["مشتری",j.customer_name||"پس از تأیید زمان نمایش داده می‌شود"],["تماس",j.customer_phone||"پس از تأیید زمان نمایش داده می‌شود"],["شهر",j.city||"پس از تأیید زمان نمایش داده می‌شود"],["نشانی",j.address||"پس از تأیید زمان نمایش داده می‌شود"],["زمان مراجعه",j.estimated_visit_start?date(j.estimated_visit_start)+" تا "+date(j.estimated_visit_end):"تعیین نشده"],["وضعیت زمان",j.schedule_approved_at?"تأیید و قطعی شده":j.appointment_response==="counter_proposed"?"زمان جایگزین در انتظار بررسی مدیریت":"در انتظار تأیید سرویس‌کار"],["وضعیت",status(j.status)]].forEach(([k,v])=>{const p=node("p");const b=node("b",k+" : ");p.append(b,document.createTextNode(v||"—"));details.append(p);});
  if(j.description){const p=node("p","شرح درخواست: "+j.description);details.append(p);}card.append(details);
  const lat=Number(j.customer_latitude),lon=Number(j.customer_longitude);
  if(j.customer_latitude!==null&&j.customer_latitude!==undefined&&j.customer_longitude!==null&&j.customer_longitude!==undefined&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180){
@@ -77,9 +77,13 @@ function renderJob(j){
   done.title=done.disabled?"ابتدا باید فاکتور توسط مدیر تأیید شود.":"فاکتور تأیید شده؛ امکان تکمیل مأموریت وجود دارد.";
   done.addEventListener("click",()=>changeStatus(j.id,"completed"));actions.append(done);
  }
- const confirm=node("button","تأیید زمان پیشنهادی");confirm.className="secondary";confirm.addEventListener("click",()=>appointment(j.id,"confirmed"));actions.append(confirm);
- const reject=node("button","عدم پذیرش زمان");reject.className="danger";reject.addEventListener("click",()=>appointment(j.id,"rejected"));actions.append(reject);
- const propose=node("button","پیشنهاد زمان جایگزین");propose.className="secondary";propose.addEventListener("click",()=>proposeTime(j.id));actions.append(propose);card.append(actions);
+ if(j.fulfillment_type!=="workshop_dropoff"&&!j.schedule_approved_at&&j.appointment_response!=="counter_proposed"){
+  const confirm=node("button","تأیید زمان پیشنهادی");confirm.className="secondary";confirm.addEventListener("click",()=>appointment(j.id,"confirmed"));actions.append(confirm);
+  const reject=node("button","عدم پذیرش زمان");reject.className="danger";reject.addEventListener("click",()=>appointment(j.id,"rejected"));actions.append(reject);
+  const propose=node("button","پیشنهاد زمان جایگزین");propose.className="secondary";propose.addEventListener("click",()=>proposeTime(j.id));actions.append(propose);
+ }else if(j.schedule_approved_at){actions.append(node("span","زمان مراجعه تأیید شده؛ اطلاعات مشتری فعال است.","muted"));}
+ else if(j.appointment_response==="counter_proposed"){actions.append(node("span","زمان جایگزین ارسال شد؛ منتظر بررسی مدیریت باشید.","muted"));}
+ card.append(actions);
  const hr=node("hr");hr.className="divider";card.append(hr);
  if(j.status==="completed"){card.append(node("p","این مأموریت تکمیل شده است. فاکتور تأییدشده برای مشتری نهایی شده است.","muted"));return card;}
  if(j.status!=="in_progress"){card.append(node("p","برای ثبت گزارش و فاکتور، ابتدا زمان مأموریت باید تأیید و کار را شروع کنید.","muted"));return card;}
