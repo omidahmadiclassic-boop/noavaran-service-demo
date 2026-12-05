@@ -940,12 +940,12 @@ async function handleTechnicianRoutes(req,res,pathName) {
   }
   const invoiceCatalog=pathName.match(/\/technician\/jobs\/([0-9]+)\/catalog$/);
   if(req.method==="GET"&&invoiceCatalog){
-    const own=await pool.query("SELECT service_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[invoiceCatalog[1],staff.id]);
+    const own=await pool.query("SELECT r.service_id,COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name',to_jsonb(s)->>'service_title',to_jsonb(s)->>'label') AS service_title FROM service_requests r LEFT JOIN services s ON s.id=r.service_id WHERE r.id=$1 AND r.assigned_to_user_id=$2",[invoiceCatalog[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
     const prices=await pool.query("SELECT id,item_title,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE ORDER BY item_title",[own.rows[0].service_id]);
-    const services=await pool.query("SELECT id,COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name',to_jsonb(s)->>'service_title',to_jsonb(s)->>'label') AS title FROM services s WHERE COALESCE(s.is_active,TRUE)=TRUE ORDER BY id");
+    const service={id:own.rows[0].service_id,title:own.rows[0].service_title||"خدمت ثبت‌شده"};
     const reportRow=await pool.query("SELECT diagnosis,work_done,customer_note,invoice_lines,invoice_status,total_cost FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[invoiceCatalog[1],staff.id]);
-    sendJson(res,200,{ok:true,prices:prices.rows,services:services.rows.filter(x=>x.title),report:reportRow.rows[0]||null});return true;
+    sendJson(res,200,{ok:true,service,prices:prices.rows,report:reportRow.rows[0]||null});return true;
   }
   const report=pathName.match(/\/technician\/jobs\/([0-9]+)\/report$/);
   if(req.method==="POST"&&report){
