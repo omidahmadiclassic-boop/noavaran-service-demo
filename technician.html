@@ -102,7 +102,7 @@ function renderJob(j){
    if(!invoiceCatalog.length){invoiceStatus.textContent="برای این خدمت هنوز قلم قیمت تعریف نشده است. مدیر باید ابتدا در بخش مدیریت قیمت‌ها اقلام را ثبت کند.";}
    invoiceCatalog.forEach(item=>{
      const old=oldLines.find(v=>String(v.priceId)===String(item.id)),row=node("div","");row.dataset.invoiceRow="1";row.style.cssText="display:grid;grid-template-columns:minmax(160px,1fr) 75px 120px;gap:8px;align-items:end;padding:9px 0;border-bottom:1px solid var(--line)";
-     const choose=node("div",""),check=document.createElement("input");check.type="checkbox";check.dataset.pick="1";check.checked=Boolean(old);check.style.width="auto";const label=node("label",item.item_title);label.style.display="inline";label.style.marginRight="7px";choose.append(check,label);
+     row.dataset.priceId=String(item.id);const choose=node("div",""),check=document.createElement("input");check.type="checkbox";check.dataset.pick="1";check.checked=Boolean(old);check.style.width="auto";const label=node("label",item.item_title);label.style.display="inline";label.style.marginRight="7px";choose.append(check,label);
      const min=item.min_price===null?null:Number(item.min_price),max=item.max_price===null?null:Number(item.max_price),fixed=min!==null&&max!==null&&min===max;
      const priceHint=min!==null&&max!==null?(fixed?"قیمت ثابت: "+money(min):"محدوده: "+money(min)+" تا "+money(max)):min!==null?"حداقل: "+money(min):max!==null?"حداکثر: "+money(max):"قیمت توافقی";
      const qtyWrap=node("div",""),qtyLabel=node("label","تعداد"),qty=document.createElement("input");qty.type="number";qty.min="1";qty.step="1";qty.value=old?.quantity||1;qty.dataset.qty="1";qtyWrap.append(qtyLabel,qty);
@@ -112,7 +112,7 @@ function renderJob(j){
    });
    recalc();
  }catch(e){invoiceStatus.textContent=e.message;} })();
- form.addEventListener("submit",async e=>{e.preventDefault();const invoiceLines=[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({priceId:Number(invoiceCatalog[Array.from(itemsBox.querySelectorAll("[data-invoice-row]")).indexOf(row)]?.id),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
+ form.addEventListener("submit",async e=>{e.preventDefault();const invoiceLines=[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({priceId:Number(row.dataset.priceId),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
    if(!invoiceLines.length){message("حداقل یک قلم از خدمات یا قطعات انجام‌شده را انتخاب کنید.");return;}
    submit.disabled=true;try{const result=await api("/technician/jobs/"+j.id+"/report",{method:"POST",body:JSON.stringify({diagnosis:diagnosis.input.value,workDone:work.input.value,customerNote:note.input.value,invoiceLines})});message(result.message||"فاکتور ارسال شد.",true);await loadJobs();}catch(x){message(x.message);}finally{submit.disabled=false;}
  });
