@@ -93,13 +93,15 @@ function renderJob(j){
  const recalc=()=>{let sum=0;itemsBox.querySelectorAll("[data-invoice-row]").forEach(row=>{const check=row.querySelector("[data-pick]");if(check.checked){const qty=Number(row.querySelector("[data-qty]").value||0),price=Number(row.querySelector("[data-unit]").value||0);sum+=qty*price;}});totalText.textContent="جمع فاکتور: "+money(sum);};
  (async()=>{try{
    const data=await api("/jobs/"+j.id+"/catalog");invoiceCatalog=data.prices||[];
+   const serviceSuggestions=Array.isArray(data.services)?data.services:[];
    const saved=data.report||null;diagnosis.input.value=saved?.diagnosis||"";work.input.value=saved?.work_done||"";note.input.value=saved?.customer_note||"";
    const oldLines=Array.isArray(saved?.invoice_lines)?saved.invoice_lines:(typeof saved?.invoice_lines==="string"?JSON.parse(saved.invoice_lines||"[]"):[]);
    if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
    else if(saved?.invoice_status==="approved")invoiceStatus.textContent="فاکتور تأیید شده است.";
    else if(saved?.invoice_status==="rejected")invoiceStatus.textContent="فاکتور رد شده؛ اصلاح و ارسال مجدد لازم است.";
    if(saved?.invoice_status==="rejected"&&saved?.invoice_review_note)invoiceBox.append(node("p","توضیح مدیر: "+saved.invoice_review_note,"muted"));
-   const searchWrap=node("div",""),searchLabel=node("label","جست‌وجوی خدمت یا قطعه"),search=document.createElement("input");search.type="search";search.placeholder="مثلاً: شارژ گاز، تعویض کمپرسور، اجرت تعمیر...";searchLabel.append(search);searchWrap.append(searchLabel);itemsBox.append(searchWrap);
+   const searchWrap=node("div",""),searchLabel=node("label","جست‌وجوی خدمت یا قطعه"),search=document.createElement("input");search.type="search";search.placeholder="مثلاً: تعمیر یخچال، تعویض کمپرسور، شارژ گاز...";searchLabel.append(search);searchWrap.append(searchLabel);itemsBox.append(searchWrap);
+   const suggestions=node("div","");suggestions.style.cssText="display:flex;flex-wrap:wrap;gap:7px;margin:8px 0";itemsBox.append(suggestions);
    const catalogRows=[];
    invoiceCatalog.forEach(item=>{
      const old=oldLines.find(v=>String(v.priceId)===String(item.id)),row=node("div","");row.dataset.invoiceRow="1";row.dataset.priceId=String(item.id);row.dataset.searchText=String(item.item_title||"").toLocaleLowerCase("fa");
@@ -112,7 +114,9 @@ function renderJob(j){
      check.addEventListener("change",recalc);qty.addEventListener("input",recalc);unit.addEventListener("input",recalc);
      row.append(choose,qtyWrap,priceWrap);itemsBox.append(row);catalogRows.push(row);
    });
-   search.addEventListener("input",()=>{const q=search.value.trim().toLocaleLowerCase("fa");catalogRows.forEach(row=>{row.style.display=!q||row.dataset.searchText.includes(q)?"grid":"none";});});
+   const addSuggestedService=title=>{manualTitle.value=title;manualPrice.value="0";manualQty.value="1";addManual.click();};
+   const renderSuggestions=()=>{const q=search.value.trim().toLocaleLowerCase("fa");catalogRows.forEach(row=>{row.style.display=!q||row.dataset.searchText.includes(q)?"grid":"none";});suggestions.replaceChildren();if(!q)return;const matches=serviceSuggestions.filter(s=>String(s.title||"").toLocaleLowerCase("fa").includes(q)).slice(0,8);matches.forEach(s=>{const btn=node("button",s.title);btn.type="button";btn.className="secondary";btn.style.cssText="padding:6px 10px;font-size:12px";btn.addEventListener("click",()=>addSuggestedService(s.title));suggestions.append(btn);});if(!matches.length)suggestions.append(node("span","خدمت مشابهی در فهرست اصلی پیدا نشد؛ می‌توانید عنوان را دستی وارد کنید.","muted"));};
+   search.addEventListener("input",renderSuggestions);
    const manualBox=node("div","");manualBox.style.cssText="display:grid;grid-template-columns:minmax(160px,1fr) 75px 120px auto;gap:8px;align-items:end;padding:12px 0";
    const manualTitleWrap=node("div",""),manualTitleLabel=node("label","خدمت یا قطعه دلخواه"),manualTitle=document.createElement("input");manualTitle.placeholder="نام خدمت را دستی بنویسید";manualTitle.maxLength=180;manualTitleWrap.append(manualTitleLabel,manualTitle);
    const manualQtyWrap=node("div",""),manualQtyLabel=node("label","تعداد"),manualQty=document.createElement("input");manualQty.type="number";manualQty.min="1";manualQty.step="1";manualQty.value="1";manualQtyWrap.append(manualQtyLabel,manualQty);
