@@ -451,7 +451,7 @@ function fallbackOperationsForService(title){
 }
 function renderServiceOperationOptions(){
  const field=document.getElementById("serviceOperationSelect");if(!field)return;
- const chosen=services.find(s=>String(s[lang==="fa"?1:3])===String(select.value));
+ const selectedValue=String(select.value);const chosen=services.find(s=>selectedValue.startsWith("id:")?String(s[6])===selectedValue.slice(3):String(s[lang==="fa"?1:3])===selectedValue);
  field.replaceChildren();const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent=lang==="fa"?"انتخاب نوع فعالیت":"Select activity";field.append(placeholder);
  const operations=chosen?(Array.isArray(chosen[10])&&chosen[10].length?chosen[10]:fallbackOperationsForService(chosen[1])):[];
  const active=operations.filter(op=>op.is_active!==false);
