@@ -958,8 +958,29 @@ async function handleTechnicianRoutes(req,res,pathName) {
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
     const prices=await pool.query("SELECT id,item_title,item_type,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE ORDER BY item_title",[own.rows[0].service_id]);
     const service={id:own.rows[0].service_id,title:own.rows[0].service_title||"خدمت ثبت‌شده"};
-    const reportRow=await pool.query("SELECT diagnosis,work_done,customer_note,invoice_lines,invoice_status,total_cost FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[invoiceCatalog[1],staff.id]);
+    const reportRow=await pool.query("SELECT diagnosis,work_done,customer_note,invoice_lines,invoice_status,invoice_review_note,total_cost FROM technician_job_reports WHERE request_id=$1 AND technician_id=$2",[invoiceCatalog[1],staff.id]);
     sendJson(res,200,{ok:true,service,prices:prices.rows,report:reportRow.rows[0]||null});return true;
+  }
+  const reportDraft=pathName.match(/\/technician\/jobs\/([0-9]+)\/draft$/);
+  if(req.method==="POST"&&reportDraft){
+    const d=JSON.parse(await readBody(req)||"{}");
+    const diagnosis=String(d.diagnosis||"").trim(),workDone=String(d.workDone||"").trim(),customerNote=String(d.customerNote||"").trim();
+    const lines=Array.isArray(d.invoiceLines)?d.invoiceLines.slice(0,100):[];
+    if(diagnosis.length>5000||workDone.length>5000||customerNote.length>1000||lines.some(x=>!x||typeof x!=="object")){
+      sendJson(res,400,{ok:false,error:"اطلاعات پیش‌نویس فاکتور معتبر نیست."});return true;
+    }
+    const own=await pool.query("SELECT status FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[reportDraft[1],staff.id]);
+    if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
+    if(own.rows[0].status!=="in_progress"){sendJson(res,409,{ok:false,error:"ذخیره پیش‌نویس فقط هنگام انجام مأموریت امکان‌پذیر است."});return true;}
+    const saved=await pool.query(`INSERT INTO technician_job_reports(request_id,technician_id,diagnosis,work_done,customer_note,invoice_lines,invoice_status,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb,'draft',NOW())
+      ON CONFLICT(request_id) DO UPDATE SET technician_id=EXCLUDED.technician_id,diagnosis=EXCLUDED.diagnosis,work_done=EXCLUDED.work_done,
+      customer_note=EXCLUDED.customer_note,invoice_lines=EXCLUDED.invoice_lines,invoice_status='draft',updated_at=NOW()
+      WHERE technician_job_reports.invoice_status IN ('draft','rejected')
+      RETURNING id`,
+      [reportDraft[1],staff.id,diagnosis,workDone,customerNote,JSON.stringify(lines)]);
+    if(!saved.rowCount){sendJson(res,409,{ok:false,error:"این فاکتور در انتظار بررسی یا قبلاً تأیید شده و قابل ویرایش نیست."});return true;}
+    sendJson(res,200,{ok:true,message:"پیش‌نویس فاکتور ذخیره شد."});return true;
   }
   const report=pathName.match(/\/technician\/jobs\/([0-9]+)\/report$/);
   if(req.method==="POST"&&report){
