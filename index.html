@@ -470,6 +470,27 @@ function jalaliParts(date){const p={};jalaliFmt.formatToParts(date).forEach(x=>{
 function jalaliYearStart(y){let lo=Date.UTC(y+620,2,18),hi=Date.UTC(y+621,2,25);while(hi-lo>86400000){const mid=Math.floor((lo+hi)/2/86400000)*86400000;if(jalaliParts(new Date(mid)).y<y)lo=mid+86400000;else hi=mid;}while(jalaliParts(new Date(lo)).y<y)lo+=86400000;while(jalaliParts(new Date(lo-86400000)).y===y)lo-=86400000;return new Date(lo);}
 function jalaliToGregorian(y,m,d){return new Date(jalaliYearStart(y).getTime()+((m<=6?(m-1)*31:186+(m-7)*30)+(d-1))*86400000);}
 function localIsoFromJalali(y,m,d,time){const g=jalaliToGregorian(y,m,d),parts=(time||"09:00").split(":").map(Number);return new Date(Date.UTC(g.getUTCFullYear(),g.getUTCMonth(),g.getUTCDate(),parts[0]-3,parts[1]-30)).toISOString();}
+let customerBookingAvailability={blockedWeekdays:[],blockedDates:[],blockedTimeRanges:[]};
+let customerBookingAvailabilityLoaded=false,customerBookingAvailabilityPromise=null;
+async function refreshCustomerBookingAvailability(){
+ if(customerBookingAvailabilityPromise)return customerBookingAvailabilityPromise;
+ customerBookingAvailabilityPromise=(async()=>{try{const response=await fetch("/api/v1/booking-availability",{credentials:"same-origin"});if(!response.ok)throw new Error("availability unavailable");const data=await response.json();customerBookingAvailability=data.availability||customerBookingAvailability;customerBookingAvailabilityLoaded=true;}catch{customerBookingAvailabilityLoaded=false;}finally{customerBookingAvailabilityPromise=null;}return customerBookingAvailability;})();
+ return customerBookingAvailabilityPromise;
+}
+function customerBookingDateBlocked(gregorianDate){
+ const iso=gregorianDate.getUTCFullYear()+"-"+String(gregorianDate.getUTCMonth()+1).padStart(2,"0")+"-"+String(gregorianDate.getUTCDate()).padStart(2,"0");
+ return customerBookingAvailability.blockedDates.includes(iso)||customerBookingAvailability.blockedWeekdays.includes(gregorianDate.getUTCDay());
+}
+function customerBookingSlotBlocked(gregorianDate,time){
+ const [hour,minute]=time.split(":").map(Number),start=gregorianDate.getTime()+(hour*60+minute)*60000;
+ const ranges=customerBookingAvailability.blockedTimeRanges.map(x=>({start:Number(x.start.slice(0,2))*60+Number(x.start.slice(3)),end:Number(x.end.slice(0,2))*60+Number(x.end.slice(3))}));
+ for(let offset=0;offset<120;offset++){
+  const point=new Date(start+offset*60000),day=point.getUTCDay(),date=point.getUTCFullYear()+"-"+String(point.getUTCMonth()+1).padStart(2,"0")+"-"+String(point.getUTCDate()).padStart(2,"0"),minuteOfDay=point.getUTCHours()*60+point.getUTCMinutes();
+  if(customerBookingAvailability.blockedWeekdays.includes(day)||customerBookingAvailability.blockedDates.includes(date))return true;
+  if(ranges.some(r=>r.start<r.end?(minuteOfDay>=r.start&&minuteOfDay<r.end):(minuteOfDay>=r.start||minuteOfDay<r.end)))return true;
+ }
+ return false;
+}
 function createJalaliPicker(){
  const el=(tag,txt)=>{const n=document.createElement(tag);n.textContent=txt??"";return n;};
  const root=el("div","");root.className="appointment-picker";
@@ -496,11 +517,16 @@ function createJalaliPicker(){
  function isPast(y,m,d){const t=today();return y<t.y||(y===t.y&&(m<t.m||(m===t.m&&d<t.d)));}
  function paintTimes(){
   times.replaceChildren();
-  for(let h=8;h<=20;h++)for(const m of [0,30]){
-   if(h===20&&m===30)continue;
+  for(let h=0;h<24;h++)for(const m of [0,30]){
    const value=String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
    const b=el("button",fa(value));b.type="button";b.className="appointment-time"+(selectedTime===value?" selected":"");
-   b.disabled=!chosen||(isPast(chosen.y,chosen.m,chosen.d)&&(()=>{const t=new Date();return h<t.getHours()||(h===t.getHours()&&m<=t.getMinutes());})());
+   const gregorian=chosen?jalaliToGregorian(chosen.y,chosen.m,chosen.d):null;
+   const t=new Date(),tehranNow=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Tehran",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(t),nowMinute=Number(tehranNow.find(x=>x.type==="hour").value)*60+Number(tehranNow.find(x=>x.type==="minute").value);
+   const chosenIsToday=chosen&&(()=>{const now=jalaliParts(t);return now.y===chosen.y&&now.m===chosen.m&&now.d===chosen.d;})();
+   const pastTime=chosenIsToday&&h*60+m<=nowMinute;
+   const blocked=Boolean(gregorian&&customerBookingSlotBlocked(gregorian,value));
+   b.disabled=!chosen||pastTime||blocked;
+   if(blocked)b.title="این ساعت در برنامه کاری نوآوران غیرفعال است.";
    b.addEventListener("click",()=>{selectedTime=value;confirmedValue=null;hint.textContent="زمان انتخاب شد؛ برای ثبت، تأیید را بزنید.";confirm.disabled=false;paintTimes();});
    times.append(b);
   }
@@ -515,7 +541,7 @@ function createJalaliPicker(){
    const b=el("button",fa(d));b.type="button";b.className="appointment-day";
    if(chosen&&chosen.y===view.y&&chosen.m===view.m&&chosen.d===d)b.classList.add("selected");
    const t=today();if(t.y===view.y&&t.m===view.m&&t.d===d)b.classList.add("today");
-   b.disabled=isPast(view.y,view.m,d);
+   const dayDate=jalaliToGregorian(view.y,view.m,d);b.disabled=isPast(view.y,view.m,d)||customerBookingDateBlocked(dayDate);if(customerBookingDateBlocked(dayDate))b.title="این روز برای رزرو غیرفعال است.";
    b.addEventListener("click",()=>{chosen={y:view.y,m:view.m,d};selectedTime="";confirmedValue=null;confirm.disabled=true;hint.textContent="حالا ساعت مراجعه را انتخاب کنید.";paint();paintTimes();});
    days.append(b);
   }
@@ -524,7 +550,7 @@ function createJalaliPicker(){
  function closePanel(){panel.classList.add("hidden");}
  prev.addEventListener("click",()=>{view.m--;if(view.m<1){view.m=12;view.y--;}paint();});
  next.addEventListener("click",()=>{view.m++;if(view.m>12){view.m=1;view.y++;}paint();});
- trigger.addEventListener("click",()=>{panel.classList.remove("hidden");paint();});
+ trigger.addEventListener("click",async()=>{panel.classList.remove("hidden");hint.textContent="در حال دریافت زمان‌های قابل رزرو...";await refreshCustomerBookingAvailability();hint.textContent=customerBookingAvailabilityLoaded?"یک روز و ساعت را انتخاب کنید.":"در حال حاضر امکان دریافت برنامه کاری نیست؛ زمان انتخابی هنگام ثبت درخواست دوباره بررسی می‌شود.";paint();});
  close.addEventListener("click",closePanel);
  panel.addEventListener("click",e=>{if(e.target===panel)closePanel();});
  dialog.addEventListener("click",e=>e.stopPropagation());
@@ -545,7 +571,7 @@ function createJalaliPicker(){
   clear:()=>{chosen=null;selectedTime="";confirmedValue=null;summary.textContent="";trigger.textContent="▦  انتخاب تاریخ و ساعت";view=jalaliParts(new Date());confirm.disabled=true;panel.classList.add("hidden");paint();}
  };
 }
-const customerPreferredPicker=createJalaliPicker();document.getElementById("customerPreferredTime").append(customerPreferredPicker.root);
+const customerPreferredPicker=createJalaliPicker();refreshCustomerBookingAvailability();document.getElementById("customerPreferredTime").append(customerPreferredPicker.root);
 function formatDate(value){if(!value)return "—";const d=new Date(value);return Number.isNaN(d.getTime())?"—":d.toLocaleString(lang==="fa"?"fa-IR-u-ca-persian":"en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Tehran",...(lang==="fa"?{calendar:"persian",numberingSystem:"arab"}:{})});}
 function statusLabel(status){const fa={pending:"در انتظار بررسی",approved:"تأیید شده",in_progress:"در حال انجام",completed:"تکمیل شده",cancelled:"لغو شده"};const en={pending:"Pending",approved:"Approved",in_progress:"In progress",completed:"Completed",cancelled:"Cancelled"};return (lang==="fa"?fa:en)[status]||status||"—";}
 function fillRequestCustomerDetails(customer){if(!customer)return;const nameField=document.getElementById("customerName"),phoneField=document.getElementById("customerPhone");if(customer.fullName)nameField.value=customer.fullName;if(customer.phone)phoneField.value=customer.phone;}
