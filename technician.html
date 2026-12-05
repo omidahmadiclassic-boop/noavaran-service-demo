@@ -80,11 +80,43 @@ function renderJob(j){
  const propose=node("button","پیشنهاد زمان جایگزین");propose.className="secondary";propose.addEventListener("click",()=>proposeTime(j.id));actions.append(propose);card.append(actions);
  const hr=node("hr");hr.className="divider";card.append(hr);
  const form=node("form",undefined,"grid");form.innerHTML="";
- const diagnosis=field("شرح عیب‌یابی","textarea"),work=field("اقدامات انجام‌شده","textarea"),parts=field("قطعات مصرفی","input"),labor=field("هزینه اجرت (ریال)","number"),partsCost=field("هزینه قطعات (ریال)","number"),note=field("توضیح برای مشتری","input");
- [diagnosis,work,parts,labor,partsCost,note].forEach(x=>form.append(x.wrap));
- const submit=node("button","ثبت گزارش تعمیر");submit.type="submit";const box=node("div");box.append(submit);form.append(box);
- form.addEventListener("submit",async e=>{e.preventDefault();try{await api("/technician/jobs/"+j.id+"/report",{method:"POST",body:JSON.stringify({diagnosis:diagnosis.input.value,workDone:work.input.value,partsUsed:parts.input.value.trim()?[{name:parts.input.value.trim(),quantity:1}]:[],laborCost:Number(labor.input.value||0),partsCost:Number(partsCost.input.value||0),totalCost:Number(labor.input.value||0)+Number(partsCost.input.value||0),customerNote:note.input.value})});message("گزارش تعمیر ذخیره شد.",true);}catch(x){message(x.message);}});
- card.append(node("h4","گزارش تعمیر"),form);return card;
+ const diagnosis=field("شرح عیب‌یابی","textarea"),work=field("اقدامات انجام‌شده","textarea"),note=field("توضیح برای مشتری","input");
+ [diagnosis,work,note].forEach(x=>form.append(x.wrap));
+ const invoiceBox=node("div","");invoiceBox.className="detail";invoiceBox.append(node("b","اقلام انجام‌شده و فاکتور"));
+ const invoiceStatus=node("p","در حال دریافت فهرست قیمت‌ها...","muted");invoiceBox.append(invoiceStatus);
+ const itemsBox=node("div","");invoiceBox.append(itemsBox);
+ const totalText=node("p","جمع فاکتور: —");totalText.style.fontWeight="700";invoiceBox.append(totalText);
+ form.append(invoiceBox);
+ const submit=node("button","ارسال گزارش و فاکتور برای تأیید مدیر");submit.type="submit";const box=node("div");box.append(submit);form.append(box);
+ let invoiceCatalog=[];
+ const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
+ const recalc=()=>{let sum=0;itemsBox.querySelectorAll("[data-invoice-row]").forEach(row=>{const check=row.querySelector("[data-pick]");if(check.checked){const qty=Number(row.querySelector("[data-qty]").value||0),price=Number(row.querySelector("[data-unit]").value||0);sum+=qty*price;}});totalText.textContent="جمع فاکتور: "+money(sum);};
+ (async()=>{try{
+   const data=await api("/jobs/"+j.id+"/catalog");invoiceCatalog=data.prices||[];
+   const saved=data.report||null;diagnosis.input.value=saved?.diagnosis||"";work.input.value=saved?.work_done||"";note.input.value=saved?.customer_note||"";
+   const oldLines=Array.isArray(saved?.invoice_lines)?saved.invoice_lines:(typeof saved?.invoice_lines==="string"?JSON.parse(saved.invoice_lines||"[]"):[]);
+   if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
+   else if(saved?.invoice_status==="approved")invoiceStatus.textContent="فاکتور تأیید شده است.";
+   else if(saved?.invoice_status==="rejected")invoiceStatus.textContent="فاکتور رد شده؛ اصلاح و ارسال مجدد لازم است.";
+   if(saved?.invoice_status==="rejected"&&saved?.invoice_review_note)invoiceBox.append(node("p","توضیح مدیر: "+saved.invoice_review_note,"muted"));
+   if(!invoiceCatalog.length){invoiceStatus.textContent="برای این خدمت هنوز قلم قیمت تعریف نشده است. مدیر باید ابتدا در بخش مدیریت قیمت‌ها اقلام را ثبت کند.";}
+   invoiceCatalog.forEach(item=>{
+     const old=oldLines.find(v=>String(v.priceId)===String(item.id)),row=node("div","");row.dataset.invoiceRow="1";row.style.cssText="display:grid;grid-template-columns:minmax(160px,1fr) 75px 120px;gap:8px;align-items:end;padding:9px 0;border-bottom:1px solid var(--line)";
+     const choose=node("div",""),check=document.createElement("input");check.type="checkbox";check.dataset.pick="1";check.checked=Boolean(old);check.style.width="auto";const label=node("label",item.item_title);label.style.display="inline";label.style.marginRight="7px";choose.append(check,label);
+     const min=item.min_price===null?null:Number(item.min_price),max=item.max_price===null?null:Number(item.max_price),fixed=min!==null&&max!==null&&min===max;
+     const priceHint=min!==null&&max!==null?(fixed?"قیمت ثابت: "+money(min):"محدوده: "+money(min)+" تا "+money(max)):min!==null?"حداقل: "+money(min):max!==null?"حداکثر: "+money(max):"قیمت توافقی";
+     const qtyWrap=node("div",""),qtyLabel=node("label","تعداد"),qty=document.createElement("input");qty.type="number";qty.min="1";qty.step="1";qty.value=old?.quantity||1;qty.dataset.qty="1";qtyWrap.append(qtyLabel,qty);
+     const priceWrap=node("div",""),priceLabel=node("label",priceHint),unit=document.createElement("input");unit.type="number";unit.min="0";unit.step="1";unit.value=old?.unitPrice??(fixed?min:(min??0));unit.dataset.unit="1";unit.disabled=fixed;priceWrap.append(priceLabel,unit);
+     check.addEventListener("change",recalc);qty.addEventListener("input",recalc);unit.addEventListener("input",recalc);
+     row.append(choose,qtyWrap,priceWrap);itemsBox.append(row);
+   });
+   recalc();
+ }catch(e){invoiceStatus.textContent=e.message;} })();
+ form.addEventListener("submit",async e=>{e.preventDefault();const invoiceLines=[...itemsBox.querySelectorAll("[data-invoice-row]")].filter(row=>row.querySelector("[data-pick]").checked).map(row=>({priceId:Number(invoiceCatalog[Array.from(itemsBox.querySelectorAll("[data-invoice-row]")).indexOf(row)]?.id),quantity:Number(row.querySelector("[data-qty]").value),unitPrice:Number(row.querySelector("[data-unit]").value)}));
+   if(!invoiceLines.length){message("حداقل یک قلم از خدمات یا قطعات انجام‌شده را انتخاب کنید.");return;}
+   submit.disabled=true;try{const result=await api("/technician/jobs/"+j.id+"/report",{method:"POST",body:JSON.stringify({diagnosis:diagnosis.input.value,workDone:work.input.value,customerNote:note.input.value,invoiceLines})});message(result.message||"فاکتور ارسال شد.",true);await loadJobs();}catch(x){message(x.message);}finally{submit.disabled=false;}
+ });
+ card.append(node("h4","گزارش تعمیر و فاکتور"),form);return card;
 }
 function field(label,type){const wrap=node("div"),l=node("label",label),input=document.createElement(type==="textarea"?"textarea":"input");if(type!=="textarea")input.type=type==="number"?"number":"text";if(type==="number"){input.min="0";input.step="1";}wrap.append(l,input);return {wrap,input};}
 async function changeStatus(id,next){try{await api("/technician/jobs/"+id+"/status",{method:"POST",body:JSON.stringify({status:next})});message("وضعیت مأموریت به‌روزرسانی شد.",true);await loadJobs();}catch(e){message(e.message);}}
