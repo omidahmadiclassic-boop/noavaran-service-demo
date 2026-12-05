@@ -839,6 +839,10 @@ async function authenticateAdmin(req, kind = "admin") {
   return q.rows[0]||null;
 }
 
+
+function normalizeTechnicianAvailability(value){if(!Array.isArray(value)||value.length>7)throw new Error("برنامه کاری معتبر نیست.");const seen=new Set(),out=[];for(const item of value){const weekday=Number(item.weekday),start=String(item.startTime||""),end=String(item.endTime||"");if(!Number.isInteger(weekday)||weekday<0||weekday>6||seen.has(weekday)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end)||end<=start)throw new Error("روز یا ساعت برنامه کاری معتبر نیست.");seen.add(weekday);out.push({weekday,start,end});}return out;}
+async function saveTechnicianAvailability(userId,value){const rows=normalizeTechnicianAvailability(value);const client=await pool.connect();try{await client.query("BEGIN");await client.query("DELETE FROM technician_availability WHERE user_id=$1",[userId]);for(const row of rows)await client.query("INSERT INTO technician_availability(user_id,weekday,start_time,end_time,is_active) VALUES($1,$2,$3,$4,TRUE)",[userId,row.weekday,row.start,row.end]);await client.query("COMMIT");}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}return rows;}
+async function getTechnicianAvailability(userId){const q=await pool.query("SELECT weekday,to_char(start_time,'HH24:MI') AS start_time,to_char(end_time,'HH24:MI') AS end_time FROM technician_availability WHERE user_id=$1 AND is_active=TRUE ORDER BY weekday,start_time",[userId]);return q.rows;}
 async function handleTechnicianRoutes(req,res,pathName) {
   if(!pathName.includes("/technician/")) return false;
   if(!requestOriginAllowed(req)){sendJson(res,403,{ok:false,error:"Origin not allowed."});return true;}
@@ -850,6 +854,8 @@ async function handleTechnicianRoutes(req,res,pathName) {
   const staff=await authenticateAdmin(req, "technician");
   if(!staff){sendJson(res,401,{ok:false,error:"برای استفاده از اپ سرویس‌کار وارد شوید."});return true;}
   if(staff.role!=="technician"){sendJson(res,403,{ok:false,error:"این بخش فقط برای حساب سرویس‌کار است."});return true;}
+  if(pathName.endsWith("/technician/availability")&&req.method==="GET"){sendJson(res,200,{ok:true,availability:await getTechnicianAvailability(staff.id)});return true;}
+  if(pathName.endsWith("/technician/availability")&&req.method==="POST"){try{const d=JSON.parse(await readBody(req)||"{}"),rows=await saveTechnicianAvailability(staff.id,d.availability||[]);await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_availability_updated','user',$1,$2::jsonb)",[staff.id,JSON.stringify({days:rows.length})]);sendJson(res,200,{ok:true,availability:rows,message:"برنامه کاری ذخیره شد."});}catch(e){sendJson(res,400,{ok:false,error:e.message||"برنامه کاری معتبر نیست."});}return true;}
   if(req.method==="GET"&&pathName.endsWith("/technician/me")){
     sendJson(res,200,{ok:true,technician:{id:staff.id,fullName:staff.full_name,phone:staff.phone,role:staff.role}});return true;
   }
@@ -1027,6 +1033,7 @@ async function handleAdminRoutes(req,res,pathName) {
 
   const admin=await authenticateAdmin(req);
   if(!admin){sendJson(res,401,{ok:false,error:"دسترسی مدیریت لازم است."});return true;}
+  if((req.method==="GET"&&pathName.endsWith("/admin/technician-availability"))||(req.method==="POST"&&/\\/admin\\/technician-availability\\/[0-9]+$/.test(pathName))){if(!["owner","admin"].includes(admin.role)){sendJson(res,403,{ok:false,error:"دسترسی ندارید."});return true;}if(req.method==="GET"){const q=await pool.query("SELECT u.id,u.full_name,u.phone,COALESCE((SELECT json_agg(json_build_object('weekday',a.weekday,'start_time',to_char(a.start_time,'HH24:MI'),'end_time',to_char(a.end_time,'HH24:MI')) ORDER BY a.weekday) FROM technician_availability a WHERE a.user_id=u.id AND a.is_active=TRUE),'[]'::json) AS availability FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE r.name='technician' AND u.is_active=TRUE ORDER BY u.full_name");sendJson(res,200,{ok:true,technicians:q.rows});return true;}const match=pathName.match(/\\/admin\\/technician-availability\\/([0-9]+)$/);const target=await pool.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.id=$1 AND r.name='technician' AND u.is_active=TRUE",[match[1]]);if(!target.rowCount){sendJson(res,404,{ok:false,error:"سرویس‌کار فعال پیدا نشد."});return true;}try{const d=JSON.parse(await readBody(req)||"{}"),rows=await saveTechnicianAvailability(Number(match[1]),d.availability||[]);await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,details) VALUES($1,'technician_availability_managed','user',$2,$3::jsonb)",[admin.id,Number(match[1]),JSON.stringify({days:rows.length})]);sendJson(res,200,{ok:true,availability:rows});}catch(e){sendJson(res,400,{ok:false,error:e.message||"برنامه کاری معتبر نیست."});}return true;}
   if(req.method==="GET"&&pathName.endsWith("/admin/me")){
     if(admin.role==="technician"){
       sendJson(res,401,{ok:false,error:"برای ورود مدیر، دوباره با حساب مدیر وارد شوید."},{"set-cookie":adminCookie("",0,"admin")});return true;
