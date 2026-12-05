@@ -137,7 +137,8 @@ function renderJob(j){
    
    const saved=data.report||null;diagnosis.input.value=saved?.diagnosis||"";work.input.value=saved?.work_done||"";note.input.value=saved?.customer_note||"";
    const oldLines=Array.isArray(saved?.invoice_lines)?saved.invoice_lines:(typeof saved?.invoice_lines==="string"?JSON.parse(saved.invoice_lines||"[]"):[]);
-   if(saved?.invoice_status==="draft")invoiceStatus.textContent="پیش‌نویس ذخیره‌شده؛ تغییرات شما خودکار ذخیره می‌شود.";\n   if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
+   if(saved?.invoice_status==="draft")invoiceStatus.textContent="پیش‌نویس ذخیره‌شده؛ تغییرات شما خودکار ذخیره می‌شود.";
+   if(saved?.invoice_status==="pending")invoiceStatus.textContent="فاکتور در انتظار تأیید مدیر است.";
    else if(saved?.invoice_status==="approved")invoiceStatus.textContent="فاکتور تأیید شده است.";
    else if(saved?.invoice_status==="rejected")invoiceStatus.textContent="فاکتور رد شده؛ اصلاح و ارسال مجدد لازم است.";
    if(saved?.invoice_status==="rejected"&&saved?.invoice_review_note)invoiceBox.append(node("p","توضیح مدیر: "+saved.invoice_review_note,"muted"));
