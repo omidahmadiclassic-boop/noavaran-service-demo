@@ -198,6 +198,22 @@ if(Array.isArray(invoiceLines)&&invoiceLines.length){
  box.append(node("p","وضعیت فاکتور: "+(({pending:"در انتظار تأیید مدیر",approved:"تأیید شده",rejected:"رد شده؛ نیازمند اصلاح",draft:"پیش‌نویس"})[r.technician_invoice_status]||"ثبت نشده")));
  box.append(node("p","مبلغ کل: "+money(r.technician_total_cost)));
  if(r.technician_invoice_review_note)box.append(node("p","توضیح بررسی: "+r.technician_invoice_review_note));
+ if(canManage&&r.technician_invoice_status==="approved"&&r.status==="completed"&&Array.isArray(invoiceLines)&&invoiceLines.length){
+   const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
+   const invoiceMessage=["فاکتور نهایی نوآوران سرویس","کد پیگیری: "+r.tracking_code,"مشتری: "+(r.full_name||""),"خدمت: "+(r.service_title||""),"اقلام:",...invoiceLines.map(line=>"• "+(line.title||"قلم خدمت")+" ("+(line.itemType==="labor"?"اجرت":"قطعه")+") × "+line.quantity+" = "+money(line.lineTotal)),"مبلغ نهایی: "+money(r.technician_total_cost)].join("\n");
+   const printButton=node("button","چاپ فاکتور");printButton.type="button";printButton.addEventListener("click",()=>{
+     const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+     const rows=invoiceLines.map(line=>"<tr><td>"+escapeHtml(line.title||"قلم خدمت")+"</td><td>"+(line.itemType==="labor"?"اجرت":"قطعه")+"</td><td>"+escapeHtml(line.quantity)+"</td><td>"+escapeHtml(money(line.unitPrice))+"</td><td>"+escapeHtml(money(line.lineTotal))+"</td></tr>").join("");
+     const w=window.open("","_blank","width=900,height=700");if(!w){msg("پنجره چاپ مسدود شد؛ اجازه بازشدن پنجره را بدهید.");return;}
+     w.document.write("<!doctype html><html lang='fa' dir='rtl'><meta charset='utf-8'><title>فاکتور "+escapeHtml(r.tracking_code)+"</title><style>body{font-family:Tahoma,Arial;padding:28px;color:#17212b}h1{font-size:22px}table{width:100%;border-collapse:collapse;margin:24px 0}th,td{border:1px solid #bbb;padding:10px;text-align:right}th{background:#f1f4f6}.total{font-size:19px;font-weight:bold;margin-top:24px}@media print{button{display:none}}</style><h1>نوآوران سرویس | فاکتور نهایی</h1><p>کد پیگیری: "+escapeHtml(r.tracking_code)+"</p><p>مشتری: "+escapeHtml(r.full_name)+"</p><p>شماره تماس: "+escapeHtml(r.phone)+"</p><p>خدمت: "+escapeHtml(r.service_title)+"</p><table><thead><tr><th>شرح</th><th>نوع</th><th>تعداد</th><th>مبلغ واحد</th><th>جمع</th></tr></thead><tbody>"+rows+"</tbody></table><p class='total'>مبلغ نهایی: "+escapeHtml(money(r.technician_total_cost))+"</p><p>با سپاس از اعتماد شما — نوآوران سرویس</p><script>window.onload=()=>window.print()<\/script></html>");
+     w.document.close();
+   });
+   const phone=String(r.phone||"").replace(/[۰-۹]/g,ch=>"۰۱۲۳۴۵۶۷۸۹".indexOf(ch)).replace(/[٠-٩]/g,ch=>"٠١٢٣٤٥٦٧٨٩".indexOf(ch)).replace(/\D/g,"");
+   const waPhone=phone.startsWith("09")?"98"+phone.slice(1):phone.startsWith("9")?"98"+phone:phone;
+   const sendLink=node("a","ارسال فاکتور برای مشتری در واتساپ");sendLink.href=waPhone?"https://wa.me/"+waPhone+"?text="+encodeURIComponent(invoiceMessage):"#";sendLink.target="_blank";sendLink.rel="noopener noreferrer";sendLink.style.cssText="display:inline-block;padding:10px 14px;border-radius:9px;background:#168b58;color:white;text-decoration:none";
+   if(!waPhone){sendLink.textContent="شماره مشتری برای واتساپ ثبت نشده";sendLink.removeAttribute("href");}
+   const actionRow=node("div","");actionRow.className="row";actionRow.append(printButton,sendLink);box.append(actionRow);
+ }
  if(canManage&&r.technician_invoice_status==="pending"){
    const review=node("div","");review.className="row";
    const approveInvoice=node("button","تأیید فاکتور");approveInvoice.addEventListener("click",async()=>{try{await api("/requests/"+r.id+"/invoice/decision",{method:"POST",body:JSON.stringify({decision:"approved"})});msg("فاکتور تأیید شد و برای مشتری قابل مشاهده است.",true);await loadRequests();detail(id);}catch(e){msg(e.message);}});
