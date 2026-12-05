@@ -1323,6 +1323,44 @@ async function handleAdminRoutes(req,res,pathName) {
       ORDER BY r.created_at DESC LIMIT 500`,[admin.role,admin.id]);
     sendJson(res,200,{ok:true,requests:q.rows});return true;
   }
+
+  if(req.method==="POST"&&pathName.endsWith("/admin/maintenance/clear-test-requests")){
+    if(!isOwner){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی اجازه پاک‌سازی درخواست‌ها را دارد."});return true;}
+    let client;
+    try{
+      const d=JSON.parse(await readBody(req)||"{}");
+      if(d.confirm!=="CLEAR_ALL_REQUESTS"){sendJson(res,400,{ok:false,error:"تأیید عملیات معتبر نیست."});return true;}
+      client=await pool.connect();await client.query("BEGIN");
+      const reqRows=await client.query("SELECT * FROM service_requests ORDER BY id");
+      const requestIds=reqRows.rows.map(r=>String(r.id));
+      if(!requestIds.length){await client.query("COMMIT");sendJson(res,200,{ok:true,deletedRequests:0,deletedRelated:0,backup:null,message:"درخواستی برای پاک‌سازی وجود نداشت."});return true;}
+      const tableResult=await client.query(`SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='request_id' AND table_name<>'service_requests' ORDER BY table_name`);
+      const childTables=tableResult.rows.map(r=>r.table_name),tables=[...childTables,"service_requests"];
+      const edgeResult=await client.query(`SELECT child.relname AS child_table,parent.relname AS parent_table FROM pg_constraint c JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace cn ON cn.oid=child.relnamespace JOIN pg_class parent ON parent.oid=c.confrelid JOIN pg_namespace pn ON pn.oid=parent.relnamespace WHERE c.contype='f' AND cn.nspname='public' AND pn.nspname='public'`);
+      const edges=edgeResult.rows.filter(e=>tables.includes(e.child_table)&&tables.includes(e.parent_table));
+      const ordered=[],visiting=new Set(),visited=new Set();
+      function visit(name){if(visited.has(name))return;if(visiting.has(name))throw new Error("وابستگی دوری در روابط جداول درخواست شناسایی شد؛ پاک‌سازی متوقف شد.");visiting.add(name);for(const e of edges)if(e.child_table===name)visit(e.parent_table);visiting.delete(name);visited.add(name);ordered.push(name);}
+      for(const name of tables)visit(name);
+      const stamp=new Date().toISOString().replace(/[:.]/g,"-"),backupDir=path.join(uploadDir,"cleanup-backups",stamp);
+      fs.mkdirSync(path.join(backupDir,"attachments"),{recursive:true,mode:0o700});
+      const backup={createdAt:new Date().toISOString(),requestCount:reqRows.rowCount,requests:reqRows.rows,relatedTables:{}};
+      for(const table of childTables){const safe=table.replace(/"/g,'""');const q=await client.query(`SELECT COALESCE(jsonb_agg(to_jsonb(t)),'[]'::jsonb) AS rows FROM public."${safe}" t WHERE request_id=ANY($1::bigint[])`,[requestIds]);backup.relatedTables[table]=q.rows[0].rows;}
+      const attachmentRows=backup.relatedTables.request_attachments||[],backedUpFiles=[];
+      for(const item of attachmentRows){const fileName=path.basename(String(item.storage_name||""));if(!fileName||fileName==="."||fileName==="..")continue;const source=path.join(uploadDir,fileName),dest=path.join(backupDir,"attachments",fileName);if(fs.existsSync(source)){fs.copyFileSync(source,dest);backedUpFiles.push(fileName);}}
+      backup.attachmentFilesBackedUp=backedUpFiles;
+      fs.writeFileSync(path.join(backupDir,"backup.json"),JSON.stringify(backup,null,2),{mode:0o600});
+      let deletedRelated=0;
+      for(const table of ordered){if(table==="service_requests")continue;const safe=table.replace(/"/g,'""');const result=await client.query(`DELETE FROM public."${safe}" WHERE request_id=ANY($1::bigint[])`,[requestIds]);deletedRelated+=result.rowCount||0;}
+      const audit=await client.query(`DELETE FROM audit_logs WHERE lower(COALESCE(entity_type,''))='service_request' AND entity_id=ANY($1::bigint[])`,[requestIds]);
+      const removed=await client.query("DELETE FROM service_requests");
+      await client.query("COMMIT");
+      for(const fileName of backedUpFiles){try{fs.unlinkSync(path.join(uploadDir,fileName));}catch(err){console.error("Could not remove backed-up attachment:",fileName,err.message);}}
+      await pool.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,details) VALUES($1,'test_requests_cleared','maintenance',$2::jsonb)",[admin.id,JSON.stringify({deletedRequests:removed.rowCount,deletedRelated,deletedAuditLogs:audit.rowCount,backup:backupDir})]);
+      sendJson(res,200,{ok:true,deletedRequests:removed.rowCount,deletedRelated,deletedAuditLogs:audit.rowCount,backup:backupDir,message:"درخواست‌ها و سوابق وابسته پاک شدند؛ حساب‌ها، خدمات، قیمت‌ها و تنظیمات حفظ شدند."});return true;
+    }catch(e){if(client){try{await client.query("ROLLBACK");}catch{}}console.error("Clear test requests failed:",e.message);sendJson(res,500,{ok:false,error:"پاک‌سازی انجام نشد و تراکنش پایگاه داده بازگردانی شد: "+String(e.message||e).slice(0,300)});return true;}
+    finally{if(client)client.release();}
+  }
+
   const isOwner=admin.role==='owner';
   const canSchedule=['owner','admin'].includes(admin.role);
   const canAssign=['owner','admin'].includes(admin.role);
