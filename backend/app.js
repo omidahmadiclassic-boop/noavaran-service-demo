@@ -1110,12 +1110,12 @@ async function handleAdminRoutes(req,res,pathName) {
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/booking-availability")){
-    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند محدودیت‌های رزرو را تغییر دهد."});return true;}
+    if(!["owner","admin"].includes(admin.role)){sendJson(res,403,{ok:false,error:"دسترسی مدیر برای تغییر محدودیت‌های رزرو لازم است."});return true;}
     const availability=await readBookingAvailability();
     sendJson(res,200,{ok:true,availability});return true;
   }
   if(req.method==="POST"&&pathName.endsWith("/admin/booking-availability")){
-    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند محدودیت‌های رزرو را تغییر دهد."});return true;}
+    if(!["owner","admin"].includes(admin.role)){sendJson(res,403,{ok:false,error:"دسترسی مدیر برای تغییر محدودیت‌های رزرو لازم است."});return true;}
     try{
       const data=JSON.parse(await readBody(req)||"{}");
       const availability=normalizeBookingAvailability(data);
