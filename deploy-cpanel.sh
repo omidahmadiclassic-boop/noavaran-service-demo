@@ -49,6 +49,8 @@ if [[ -f "$REPO_DIR/.nojekyll" ]]; then
 fi
 publish_file "$REPO_DIR/robots.txt" "$WEB_DIR/robots.txt"
 publish_file "$REPO_DIR/sitemap.xml" "$WEB_DIR/sitemap.xml"
+# Publish the AI-readable business profile at the website root.
+publish_file "$REPO_DIR/llms.txt" "$WEB_DIR/llms.txt"
 
 # Publish crawlable SEO landing pages as clean directory URLs.
 SEO_SOURCE_DIR="$REPO_DIR/seo-pages"
