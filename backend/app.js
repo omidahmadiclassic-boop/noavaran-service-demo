@@ -494,10 +494,16 @@ const loginAttempts = new Map();
 const SESSION_DAYS = 1;
 
 function normalizeMobile(value) {
-  let digits = String(value || "").replace(/\D/g, "");
+  let digits = String(value || "")
+    .replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/\D/g, "");
   if (digits.startsWith("0098")) digits = "0" + digits.slice(4);
   else if (digits.startsWith("98")) digits = "0" + digits.slice(2);
   return digits;
+}
+function isValidIranMobile(value) {
+  return /^09(?:0[0-5]|1[0-9]|2[0-3]|3[0-9]|41|9[0-9])[0-9]{7}$/.test(normalizeMobile(value));
 }
 
 function requestOriginAllowed(req) {
@@ -1681,7 +1687,7 @@ async function createRequest(req, res) {
     }
 
     const name = String(data.name || "").trim();
-    const phone = String(data.phone || "").trim();
+    const phone = normalizeMobile(data.phone);
     const service = String(data.service || "").trim();
     const city = String(data.city || "").trim();
     const description = String(data.description || "").trim();
@@ -1691,8 +1697,8 @@ async function createRequest(req, res) {
     if(data.preferredVisitStart&&(!Number.isFinite(preferredVisitStart.getTime())||preferredVisitStart.getTime()<Date.now()-60000)) throw new Error("زمان پیشنهادی باید تاریخ و ساعت معتبری در آینده باشد.");
     const preferredVisitEnd=preferredVisitStart?new Date(preferredVisitStart.getTime()+2*60*60*1000):null;
 
-    if (name.length < 2 || phone.length < 7 || !service) {
-      throw new Error("نام، شماره تماس و نوع خدمت الزامی است.");
+    if (name.length < 2 || !isValidIranMobile(phone) || !service) {
+      throw new Error("نام، شماره موبایل معتبر ایران (۱۱ رقم و با ۰۹) و نوع خدمت الزامی است.");
     }
     if (name.length > 150 || phone.length > 30 || service.length > 200 ||
         city.length > 100 || address.length > 500 || description.length > 5000) {
