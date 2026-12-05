@@ -506,6 +506,32 @@ function isValidIranMobile(value) {
   return /^09(?:0[0-5]|1[0-9]|2[0-3]|3[0-9]|41|9[0-9])[0-9]{7}$/.test(normalizeMobile(value));
 }
 
+const DEFAULT_BOOKING_AVAILABILITY={blockedWeekdays:[],blockedDates:[],blockedTimeRanges:[]};
+function normalizeBookingAvailability(value){
+ const source=value&&typeof value==="object"?value:{};
+ const blockedWeekdays=Array.isArray(source.blockedWeekdays)?[...new Set(source.blockedWeekdays.map(Number).filter(x=>Number.isInteger(x)&&x>=0&&x<=6))]:[];
+ const blockedDates=Array.isArray(source.blockedDates)?[...new Set(source.blockedDates.filter(x=>typeof x==="string"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(x)))].slice(0,200):[];
+ const blockedTimeRanges=Array.isArray(source.blockedTimeRanges)?source.blockedTimeRanges.slice(0,20).filter(x=>x&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(x.start||""))&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(x.end||""))&&x.start!==x.end).map(x=>({start:x.start,end:x.end})):[];
+ return {blockedWeekdays,blockedDates,blockedTimeRanges};
+}
+async function readBookingAvailability(){
+ const q=await pool.query("SELECT setting_value FROM app_settings WHERE setting_key='booking_availability' LIMIT 1");
+ return normalizeBookingAvailability(q.rows[0]?.setting_value||DEFAULT_BOOKING_AVAILABILITY);
+}
+const tehranBookingFormatter=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+function bookingTimeIsBlocked(start,end,availability){
+ const config=normalizeBookingAvailability(availability);
+ const weekdays=new Set(config.blockedWeekdays),dates=new Set(config.blockedDates);
+ const ranges=config.blockedTimeRanges.map(x=>({start:Number(x.start.slice(0,2))*60+Number(x.start.slice(3)),end:Number(x.end.slice(0,2))*60+Number(x.end.slice(3))}));
+ const weekdayNumbers={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
+ for(let ms=start.getTime();ms<end.getTime();ms+=60000){
+  const parts=Object.fromEntries(tehranBookingFormatter.formatToParts(new Date(ms)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+  const day=weekdayNumbers[parts.weekday],date=parts.year+"-"+parts.month+"-"+parts.day,minute=Number(parts.hour)*60+Number(parts.minute);
+  if(weekdays.has(day)||dates.has(date))return "این روز برای دریافت درخواست و مراجعه غیرفعال است.";
+  if(ranges.some(r=>r.start<r.end?(minute>=r.start&&minute<r.end):(minute>=r.start||minute<r.end)))return "بخشی از زمان انتخاب‌شده در ساعات غیرفعال قرار دارد. لطفاً ساعت دیگری انتخاب کنید.";
+ }
+ return "";
+}
 function requestOriginAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
@@ -1082,6 +1108,23 @@ async function handleAdminRoutes(req,res,pathName) {
   if(req.method==="POST"&&staffNotificationRead){
     const q=await pool.query("UPDATE notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND recipient_type='staff' AND recipient_user_id=$2 RETURNING id",[staffNotificationRead[1],admin.id]);
     sendJson(res,q.rowCount?200:404,{ok:Boolean(q.rowCount)});return true;
+  }
+  if(req.method==="GET"&&pathName.endsWith("/admin/booking-availability")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند محدودیت‌های رزرو را تغییر دهد."});return true;}
+    const availability=await readBookingAvailability();
+    sendJson(res,200,{ok:true,availability});return true;
+  }
+  if(req.method==="POST"&&pathName.endsWith("/admin/booking-availability")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند محدودیت‌های رزرو را تغییر دهد."});return true;}
+    try{
+      const data=JSON.parse(await readBody(req)||"{}");
+      const availability=normalizeBookingAvailability(data);
+      if((Array.isArray(data.blockedTimeRanges)?data.blockedTimeRanges.length:0)!==availability.blockedTimeRanges.length){sendJson(res,400,{ok:false,error:"یکی از بازه‌های زمانی معتبر نیست یا شروع و پایان آن یکسان است."});return true;}
+      if((Array.isArray(data.blockedDates)?data.blockedDates.length:0)!==availability.blockedDates.length){sendJson(res,400,{ok:false,error:"یکی از تاریخ‌های تعطیل معتبر نیست."});return true;}
+      await pool.query("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES('booking_availability',$1::jsonb,NOW()) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=NOW()",[JSON.stringify(availability)]);
+      await audit("booking_availability_updated","app_settings",null,availability);
+      sendJson(res,200,{ok:true,message:"محدودیت‌های رزرو ذخیره شد.",availability});return true;
+    }catch(e){console.error("Booking availability update:",e.message);sendJson(res,400,{ok:false,error:"ذخیره محدودیت‌های رزرو انجام نشد."});return true;}
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/workshop-settings")){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را تغییر دهد."});return true;}
@@ -1696,6 +1739,11 @@ async function createRequest(req, res) {
     const preferredVisitStart=data.preferredVisitStart?new Date(data.preferredVisitStart):null;
     if(data.preferredVisitStart&&(!Number.isFinite(preferredVisitStart.getTime())||preferredVisitStart.getTime()<Date.now()-60000)) throw new Error("زمان پیشنهادی باید تاریخ و ساعت معتبری در آینده باشد.");
     const preferredVisitEnd=preferredVisitStart?new Date(preferredVisitStart.getTime()+2*60*60*1000):null;
+    if(preferredVisitStart){
+      const availability=await readBookingAvailability();
+      const blockedReason=bookingTimeIsBlocked(preferredVisitStart,preferredVisitEnd,availability);
+      if(blockedReason)throw new Error(blockedReason);
+    }
 
     if (name.length < 2 || !isValidIranMobile(phone) || !service) {
       throw new Error("نام، شماره موبایل معتبر ایران (۱۱ رقم و با ۰۹) و نوع خدمت الزامی است.");
@@ -1920,6 +1968,10 @@ const server = http.createServer(async (req, res) => {
     return fs.createReadStream(filePath).pipe(res);
   }
 
+  if(req.method==="GET"&&pathName.endsWith("/v1/booking-availability")){
+    try{return sendJson(res,200,{ok:true,availability:await readBookingAvailability()});}
+    catch(err){console.error("Public booking availability:",err.message);return sendJson(res,500,{ok:false,error:"دریافت زمان‌های قابل رزرو انجام نشد."});}
+  }
   if(req.method==="GET"&&pathName.endsWith("/v1/workshop-info")){
     try{
       const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours')");
