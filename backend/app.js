@@ -1969,7 +1969,7 @@ async function createRequest(req, res) {
         const requestedOperation=String(data.serviceOperation||'').trim();
         const chosenOperation=availableOperations.find(x=>x.key===requestedOperation&&x.is_active!==false);
         if(!chosenOperation){await client.query('ROLLBACK');sendJson(res,409,{ok:false,error:'نوع فعالیت انتخاب‌شده فعال نیست یا معتبر نیست. لطفاً فعالیت دیگری انتخاب کنید.'});return;}
-        description=['نوع فعالیت: '+chosenOperation.title_fa,description].filter(Boolean).join('\\n\\n');
+        description=['نوع فعالیت: '+chosenOperation.title_fa,description].filter(Boolean).join(String.fromCharCode(10)+String.fromCharCode(10));
         serviceId=serviceRow.id;
       } else {
         await client.query("ROLLBACK");
