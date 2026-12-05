@@ -114,7 +114,7 @@ function init(root){
     });
     box.append(button);
   }
-  const parseButton=  const parseButton=root.querySelector("[data-parse-location-url]");
+  const parseButton=root.querySelector("[data-parse-location-url]");
   if(parseButton)parseButton.addEventListener("click",()=>{
     const point=parse(url?.value);
     if(!point){msg("مختصات از این لینک پیدا نشد. لینک کامل اشتراک‌گذاری مکان را وارد کنید؛ لینک کوتاه ممکن است نیاز به بازشدن در برنامه مبدأ داشته باشد.");return;}
