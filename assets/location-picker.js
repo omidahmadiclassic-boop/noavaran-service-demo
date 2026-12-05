@@ -80,33 +80,41 @@ function init(root){
     return true;
   }
   function links(){
-    if(!lat.value||!lon.value)return;
-    const a=Number(lat.value),b=Number(lon.value);
-    if(!Number.isFinite(a)||!Number.isFinite(b))return;
     const box=root.querySelector("[data-location-links]");
     if(!box)return;
     box.replaceChildren();
-    [["نشان","https://neshan.org/maps?lat="+a+"&lng="+b],["بلد","https://balad.ir/?latitude="+a+"&longitude="+b],["Waze","https://waze.com/ul?ll="+encodeURIComponent(a+","+b)+"&navigate=yes"],["Google Maps","https://www.google.com/maps?q="+a+","+b]].forEach(([name,href])=>{
-      const link=document.createElement("a");link.href=href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=name;
-      link.style.cssText="margin:5px;color:#087f8b;text-decoration:underline;display:inline-block";
-      box.append(link);
+    if(!lat.value||!lon.value)return;
+    const a=Number(lat.value),b=Number(lon.value);
+    if(!Number.isFinite(a)||!Number.isFinite(b))return;
+    const shareUrl="https://www.google.com/maps?q="+a+","+b;
+    const shareText="موقعیت انتخاب‌شده: "+a.toFixed(6)+", "+b.toFixed(6)+"\\n"+shareUrl;
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent="اشتراک‌گذاری موقعیت انتخاب‌شده";
+    button.style.cssText="display:inline-flex;align-items:center;justify-content:center;margin:8px 0;padding:10px 15px;border:0;border-radius:10px;background:#087f8b;color:#fff;font:inherit;cursor:pointer";
+    button.addEventListener("click",async()=>{
+      try{
+        if(navigator.share){
+          await navigator.share({title:"موقعیت",text:"موقعیت انتخاب‌شده در نقشه ایران",url:shareUrl});
+          msg("پنجره اشتراک‌گذاری باز شد.");
+        }else if(navigator.clipboard&&navigator.clipboard.writeText){
+          await navigator.clipboard.writeText(shareText);
+          msg("لینک و مختصات موقعیت کپی شد؛ آن را در برنامه دلخواهتان ارسال کنید.");
+        }else{
+          const field=document.createElement("textarea");
+          field.value=shareText;field.style.position="fixed";field.style.opacity="0";
+          document.body.append(field);field.select();
+          const copied=document.execCommand("copy");field.remove();
+          msg(copied?"لینک و مختصات کپی شد؛ آن را در برنامه دلخواهتان ارسال کنید.":"امکان کپی خودکار نیست؛ مختصات: "+a.toFixed(6)+", "+b.toFixed(6));
+        }
+      }catch(error){
+        if(error&&error.name==="AbortError")return;
+        msg("اشتراک‌گذاری انجام نشد؛ دوباره تلاش کنید.");
+      }
     });
+    box.append(button);
   }
-  function appLaunchers(){
-    const box=root.querySelector("[data-location-links]");
-    if(!box)return;
-    if(box.querySelector("[data-location-apps]"))return;
-    const group=document.createElement("div");group.dataset.locationApps="1";
-    group.style.cssText="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0";
-    [["باز کردن نشان","https://neshan.org/maps"],["باز کردن بلد","https://balad.ir"],["باز کردن Waze","https://waze.com/live-map/"]].forEach(([label,href])=>{
-      const a=document.createElement("a");a.href=href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=label;
-      a.style.cssText="display:inline-block;padding:8px 11px;border:1px solid #9bb9c7;border-radius:9px;color:#087f8b;text-decoration:none;font-size:12px";
-      group.append(a);
-    });
-    box.append(group);
-  }
-  appLaunchers();
-  const parseButton=root.querySelector("[data-parse-location-url]");
+  const parseButton=  const parseButton=root.querySelector("[data-parse-location-url]");
   if(parseButton)parseButton.addEventListener("click",()=>{
     const point=parse(url?.value);
     if(!point){msg("مختصات از این لینک پیدا نشد. لینک کامل اشتراک‌گذاری مکان را وارد کنید؛ لینک کوتاه ممکن است نیاز به بازشدن در برنامه مبدأ داشته باشد.");return;}
@@ -119,7 +127,7 @@ function init(root){
     try{
       await leaflet();
       if(!map){
-        map=window.L.map(mapNode,{scrollWheelZoom:true}).setView([35.7,51.4],5);
+        map=window.L.map(mapNode,{scrollWheelZoom:true}).setView([32.4,53.7],5.5);
         let layer=window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
         let tileErrors=0;
         layer.on("tileerror",()=>{
@@ -135,7 +143,7 @@ function init(root){
       }
       if(lat.value&&lon.value)set(lat.value,lon.value);
       setTimeout(()=>{if(map)map.invalidateSize(true)},250);
-      msg("روی نقطه موردنظر در نقشه بزنید تا موقعیت انتخاب شود.");
+      msg("نقشه ایران باز است؛ روی محل موردنظر بزنید و سپس ثبت موقعیت را انتخاب کنید.");
     }catch(error){msg(error.message||"نقشه باز نشد؛ اتصال اینترنت را بررسی کنید.");}
   });
   const save=root.querySelector("[data-location-save]");
