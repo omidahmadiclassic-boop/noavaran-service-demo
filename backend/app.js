@@ -1281,10 +1281,15 @@ async function handleAdminRoutes(req,res,pathName) {
       tj.customer_note AS technician_customer_note,tj.updated_at AS technician_report_updated_at,
       tj.invoice_lines AS technician_invoice_lines,tj.invoice_status AS technician_invoice_status,
       tj.invoice_review_note AS technician_invoice_review_note,tj.invoice_submitted_at AS technician_invoice_submitted_at,
-      c.full_name,c.phone,c.city,c.address,
+      CASE WHEN $1 IN ('owner','admin') OR r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.full_name END AS full_name,
+      CASE WHEN $1 IN ('owner','admin') OR r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.phone END AS phone,
+      CASE WHEN $1 IN ('owner','admin') OR r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.city END AS city,
+      CASE WHEN $1 IN ('owner','admin') OR r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff' THEN c.address END AS address,
       COALESCE(to_jsonb(s)->>'title_fa',to_jsonb(s)->>'title',to_jsonb(s)->>'name',to_jsonb(s)->>'service_name') AS service_title,
-      COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'url','/api/v1/admin/attachments/'||a.id))
-        FROM request_attachments a WHERE a.request_id=r.id),'[]'::json) AS attachments
+      CASE WHEN $1 IN ('owner','admin') OR r.schedule_approved_at IS NOT NULL OR r.fulfillment_type='workshop_dropoff'
+        THEN COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.original_name,'url','/api/v1/admin/attachments/'||a.id))
+          FROM request_attachments a WHERE a.request_id=r.id),'[]'::json)
+        ELSE '[]'::json END AS attachments
       FROM service_requests r LEFT JOIN customers c ON c.id=r.customer_id
       LEFT JOIN services s ON s.id=r.service_id
       LEFT JOIN users au ON au.id=r.assigned_to_user_id
@@ -1582,11 +1587,12 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   const adminAttachmentMatch=pathName.match(new RegExp("(?:/api)?/v1/admin/attachments/([0-9a-f-]{36})$","i"));
   if(req.method==="GET"&&adminAttachmentMatch){
-    const q=await pool.query("SELECT request_id,original_name,mime_type,size_bytes,storage_name FROM request_attachments WHERE id=$1",[adminAttachmentMatch[1]]);
+    const q=await pool.query("SELECT a.request_id,a.original_name,a.mime_type,a.size_bytes,a.storage_name,r.schedule_approved_at,r.fulfillment_type FROM request_attachments a JOIN service_requests r ON r.id=a.request_id WHERE a.id=$1",[adminAttachmentMatch[1]]);
     if(!q.rowCount){sendJson(res,404,{ok:false,error:"فایل پیدا نشد."});return true;}
     if(admin.role==="technician"){
       const own=await pool.query("SELECT 1 FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[q.rows[0].request_id,admin.id]);
       if(!own.rowCount){sendJson(res,403,{ok:false,error:"به پیوست این درخواست دسترسی ندارید."});return true;}
+       if(!q.rows[0].schedule_approved_at&&q.rows[0].fulfillment_type!=="workshop_dropoff"){sendJson(res,403,{ok:false,error:"پس از تأیید زمان مراجعه، پیوست‌های مشتری در دسترس قرار می‌گیرند."});return true;}
     }
     const file=q.rows[0],filePath=path.join(uploadDir,file.storage_name);
     if(!fs.existsSync(filePath)){sendJson(res,404,{ok:false,error:"فایل در دسترس نیست."});return true;}
