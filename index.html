@@ -402,31 +402,15 @@ function serviceDisplayCopy(title,description,isEnglish=false){
  const t=String(title||"").trim(),d=String(description||"").trim();
  if(isEnglish){
   const rules=[
-   [/^(?:Home & commercial )?refrigerator repair$/i,"Home & industrial refrigerators","Installation, servicing, diagnostics and repair for domestic and commercial refrigerators."],
-   [/^Cold room repair$/i,"Industrial cold rooms","Installation, commissioning, servicing and repair of cold-storage systems."],
-   [/^Air conditioner repair$/i,"Air conditioning systems","Installation, servicing, diagnostics and repair of air-conditioning systems."],
-   [/^Screw & piston compressor repair$/i,"Screw & piston compressors","Installation, maintenance and specialist repair of industrial screw and piston compressors."],
-   [/^Refrigerated air dryer repair$/i,"Refrigerated air dryers","Servicing, diagnostics and repair of refrigerated air dryers and compressed-air systems."],
-   [/^Gas appliance repair$/i,"Gas appliances","Installation, servicing and repair of cookers, ovens, heaters and water heaters."],
-   [/^Washing machine repair$/i,"Washing machines","Installation, diagnostics, servicing and repair of washing machines."],
-   [/^Electric oven, hood & toaster repair$/i,"Electric ovens, hoods & toasters","Installation, servicing and repair of electric kitchen appliances."],
-   [/^Packaging machinery repair$/i,"Packaging machinery","Setup, maintenance, troubleshooting and repair of volumetric, weighing, sachet and flow-pack machines."]
+   [/refrigerator|fridge/i,"Home & industrial refrigerators"],[/cold.?room|cold.?storage/i,"Industrial cold rooms"],[/air.?condition|hvac/i,"Air conditioning systems"],[/compressor/i,"Screw & piston compressors"],[/air.?dryer|refrigerated.?dryer/i,"Refrigerated air dryers"],[/gas.?appliance|cooker|water.?heater/i,"Gas appliances"],[/washing.?machine|washer/i,"Washing machines"],[/electric.?oven|hood|toaster/i,"Electric ovens, hoods & toasters"],[/packaging|flow.?pack|sachet/i,"Packaging machinery"],[/sink|washbasin/i,"Sinks & washbasins"],[/boiler/i,"Industrial boilers"],[/water.?treatment/i,"Industrial water treatment"],[/control.?panel|electrical.?panel/i,"Industrial control panels"],[/plumbing.?fixture|building.?fitting/i,"Building fixtures & fittings"]
   ];
-  for(const [re,name,desc] of rules)if(re.test(t))return [name,desc];
+  for(const [re,name] of rules)if(re.test(t))return [name,d];
   return [t,d];
  }
  const rules=[
-  [/یخچال/,"یخچال خانگی و صنعتی","نصب، سرویس، عیب‌یابی و تعمیر انواع یخچال و فریزر خانگی، فروشگاهی و صنعتی."],
-  [/سردخانه/,"سردخانه صنعتی","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر سردخانه‌ها و تجهیزات برودتی."],
-  [/کولر گازی|تهویه/,"کولر گازی و سیستم‌های تهویه","نصب، سرویس دوره‌ای، عیب‌یابی و تعمیر انواع کولر گازی و سیستم‌های تهویه مطبوع."],
-  [/کمپرسور/,"کمپرسورهای اسکرو و پیستونی","سرویس، عیب‌یابی، تعمیر و نگهداری تخصصی کمپرسورهای صنعتی اسکرو و پیستونی."],
-  [/درایر/,"درایرهای تبریدی","سرویس، عیب‌یابی و تعمیر درایرهای تبریدی و تجهیزات هوای فشرده."],
-  [/گازسوز|اجاق گاز/,"لوازم خانگی گازسوز","نصب، سرویس، عیب‌یابی و تعمیر اجاق گاز، فر، بخاری و آبگرمکن."],
-  [/لباسشویی/,"ماشین لباسشویی","نصب، سرویس، عیب‌یابی و تعمیر انواع ماشین لباسشویی."],
-  [/فر برقی|هود|توستر/,"فر برقی، هود و توستر","نصب، سرویس، عیب‌یابی و تعمیر لوازم برقی آشپزخانه."],
-  [/بسته‌بندی|بسته بندی|پیلوپک|ساشه/,"ماشین‌آلات بسته‌بندی","نصب، راه‌اندازی، سرویس و تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک."]
+  [/یخچال/,"یخچال خانگی و صنعتی"],[/سردخانه/,"سردخانه صنعتی"],[/کولر گازی|تهویه/,"کولر گازی"],[/کمپرسور/,"کمپرسورهای اسکرو و پیستونی"],[/درایر/,"درایرهای تبریدی"],[/گازسوز|اجاق گاز|آبگرمکن/,"لوازم خانگی گازسوز"],[/لباسشویی/,"ماشین لباسشویی"],[/فر برقی|هود|توستر/,"فر برقی، هود و توستر"],[/بسته‌بندی|بسته بندی|پیلوپک|ساشه/,"ماشین‌آلات بسته‌بندی"],[/سینک|روشویی/,"سینک و روشویی"],[/بویلر/,"بویلر صنعتی"],[/تصفیه آب/,"تصفیه آب صنعتی"],[/تابلو برق/,"تابلو برق صنعتی"],[/شیرآلات|اتصالات ساختمانی|تجهیزات ساختمانی/,"تجهیزات و اتصالات ساختمانی"]
  ];
- for(const [re,name,desc] of rules)if(re.test(t))return [name,desc];
+ for(const [re,name] of rules)if(re.test(t))return [name,d];
  return [t,d];
 }
 let lang="fa";const cards=document.getElementById("serviceCards"),select=document.getElementById("serviceSelect");
