@@ -142,7 +142,7 @@ el("addBookingBlockedDate").addEventListener("click",()=>{
  if(!bookingAvailabilityAdmin.blockedDates.includes(value))bookingAvailabilityAdmin.blockedDates.push(value);
  bookingAvailabilityAdmin.blockedDates.sort();el("bookingBlockedDate").value="";renderBookingBlockedDates();
 });
-el("saveBookingAvailability").addEventListener("click",async()=>{
+el("saveBookingAvailabilityBottom").addEventListener("click",async()=>{
  try{
   const blockedWeekdays=Array.from(document.querySelectorAll("#bookingWeekdays input:checked")).map(x=>Number(x.value));
   const blockedTimeRanges=bookingAvailabilityAdmin.blockedTimeRanges.map(x=>({start:latinDigits(x.start||""),end:latinDigits(x.end||"")}));
@@ -152,7 +152,7 @@ el("saveBookingAvailability").addEventListener("click",async()=>{
   bookingAvailabilityAdmin=d.availability||payload;msg(d.message||"محدودیت‌های رزرو ذخیره شد.",true);await loadBookingAvailabilityAdmin();
  }catch(e){msg(e.message);}
 });
-el("saveBookingAvailabilityBottom").addEventListener("click",()=>el("saveBookingAvailability").click());
+
 async function loadSmsSettings(){const d=await api("/sms-settings"),s=d.settings||{};el("smsProvider").value=s.provider||"kavenegar";el("smsSender").value=s.sender||"";el("smsEnabled").checked=Boolean(s.enabled);el("smsApiKey").value="";el("smsKeyStatus").textContent=s.hasApiKey?"کلید API به‌صورت امن ذخیره شده است؛ برای جایگزینی، کلید جدید وارد کنید.":"کلید API هنوز ثبت نشده است.";const t=s.templates||{};el("smsTemplateNewRequest").value=t.new_request||"";el("smsTemplateReceived").value=t.received||"";el("smsTemplateApproved").value=t.approved||"";el("smsTemplateRejected").value=t.rejected||"";el("smsTemplateStatus").value=t.status||"";el("smsSecurityNotice").classList.toggle("hidden",Boolean(s.secureStorageAvailable));if(!s.secureStorageAvailable){el("smsSecurityNotice").textContent="برای ذخیره امن کلید API، متغیر ADMIN_SETUP_KEY با حداقل ۳۲ کاراکتر باید در تنظیمات Node.js هاست وجود داشته باشد.";}}
 async function loadSmsLogs(){const d=await api("/sms-logs"),body=el("smsLogRows");body.replaceChildren();(d.logs||[]).forEach(x=>{const tr=node("tr","");[date(x.created_at),x.recipient,x.message_type,x.status==="sent"?"ارسال‌شده":x.status==="failed"?"ناموفق":"ردشده",x.error_message||"—"].forEach(v=>tr.append(node("td",v)));body.append(tr);});if(!body.children.length){const tr=node("tr",""),td=node("td","هنوز پیامکی ارسال نشده است.");td.colSpan=5;tr.append(td);body.append(tr);}}
 async function loadRequests(){const d=await api("/requests");requests=d.requests||[];el("total").textContent=requests.length;el("pending").textContent=requests.filter(x=>x.status==="pending").length;el("progress").textContent=requests.filter(x=>x.status==="in_progress").length;el("completed").textContent=requests.filter(x=>x.status==="completed").length;updateRequestGroupCounts();renderRequests();}
