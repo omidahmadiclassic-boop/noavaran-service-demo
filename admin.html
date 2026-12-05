@@ -153,7 +153,21 @@ if(r.technician_report_updated_at){
 box.append(node("h4","گزارش تعمیر سرویس‌کار"));
 [["عیب‌یابی",r.technician_diagnosis],["کارهای انجام‌شده",r.technician_work_done],["هزینه اجرت",r.technician_labor_cost],["هزینه قطعات",r.technician_parts_cost],["هزینه نهایی",r.technician_total_cost],["یادداشت مشتری",r.technician_customer_note],["آخرین بروزرسانی",date(r.technician_report_updated_at)]].forEach(([k,v])=>box.append(node("p",k+" : "+(v??"—"))));
 let used=r.technician_parts_used||[];if(typeof used==="string"){try{used=JSON.parse(used)}catch{used=[];}}
-if(Array.isArray(used)&&used.length){box.append(node("p","قطعات مصرفی: "+used.map(x=>(x.name||"قطعه")+" × "+(x.quantity??1)).join("، ")));}
+if(Array.isArray(used)&&used.length){box.append(node("p","قطعات مصرفی: "+used.map(x=>(x.title||x.name||"قلم")+" × "+(x.quantity??1)).join("، ")));}
+let invoiceLines=r.technician_invoice_lines||[];if(typeof invoiceLines==="string"){try{invoiceLines=JSON.parse(invoiceLines)}catch{invoiceLines=[];}}
+if(Array.isArray(invoiceLines)&&invoiceLines.length){
+ box.append(node("h4","جزئیات فاکتور سرویس‌کار"));
+ const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
+ invoiceLines.forEach(line=>box.append(node("p",(line.title||"قلم خدمت")+" | تعداد: "+line.quantity+" | فی: "+money(line.unitPrice)+" | جمع: "+money(line.lineTotal))));
+ box.append(node("p","وضعیت فاکتور: "+({pending:"در انتظار تأیید مدیر",approved:"تأیید شده",rejected:"رد شده؛ نیازمند اصلاح",draft:"پیش‌نویس"})[r.technician_invoice_status]||"ثبت نشده")));
+ box.append(node("p","مبلغ کل: "+money(r.technician_total_cost)));
+ if(r.technician_invoice_review_note)box.append(node("p","توضیح بررسی: "+r.technician_invoice_review_note));
+ if(canManage&&r.technician_invoice_status==="pending"){
+   const review=node("div","");review.className="row";
+   const approveInvoice=node("button","تأیید فاکتور");approveInvoice.addEventListener("click",async()=>{try{await api("/requests/"+r.id+"/invoice/decision",{method:"POST",body:JSON.stringify({decision:"approved"})});msg("فاکتور تأیید شد و برای مشتری قابل مشاهده است.",true);await loadRequests();detail(id);}catch(e){msg(e.message);}});
+   const rejectInvoice=node("button","رد و درخواست اصلاح");rejectInvoice.className="danger";rejectInvoice.addEventListener("click",async()=>{const note=prompt("علت رد فاکتور و اصلاح موردنیاز را بنویسید:");if(note===null)return;try{await api("/requests/"+r.id+"/invoice/decision",{method:"POST",body:JSON.stringify({decision:"rejected",note})});msg("فاکتور برای اصلاح به سرویس‌کار برگشت.",true);await loadRequests();detail(id);}catch(e){msg(e.message);}});
+   review.append(approveInvoice,rejectInvoice);box.append(review);
+ }
 }
 const reportInput=document.createElement("textarea");if(isTech){reportInput.placeholder="گزارش انجام کار، قطعات مصرفی، نتیجه تست یا مشکل باقی‌مانده را بنویسید...";reportInput.rows=3;reportInput.style.width="100%";box.append(reportInput);}const row=node("div","");row.className="row";const sel=node("select","");
 const states=isTech?[["in_progress","در حال انجام"],["completed","تکمیل شده"]]:[["pending","در انتظار بررسی"],["approved","تأیید شده"],["in_progress","در حال انجام"],["completed","تکمیل شده"],["cancelled","لغو شده"]];
