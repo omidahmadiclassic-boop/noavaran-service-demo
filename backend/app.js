@@ -953,19 +953,20 @@ async function handleTechnicianRoutes(req,res,pathName) {
     if(diagnosis.length>5000||workDone.length>5000||customerNote.length>1000||!requested.length){sendJson(res,400,{ok:false,error:"شرح گزارش و حداقل یک ردیف فاکتور را ثبت کنید."});return true;}
     const own=await pool.query("SELECT service_id FROM service_requests WHERE id=$1 AND assigned_to_user_id=$2",[report[1],staff.id]);
     if(!own.rowCount){sendJson(res,404,{ok:false,error:"این مأموریت به حساب شما ارجاع نشده است."});return true;}
-    const ids=[...new Set(requested.map(x=>Number(x.priceId)).filter(x=>Number.isSafeInteger(x)&&x>0))];
-    if(ids.length!==requested.length){sendJson(res,400,{ok:false,error:"اقلام فاکتور معتبر نیستند."});return true;}
-    const catalog=await pool.query("SELECT id,item_title,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE AND id=ANY($2::bigint[])",[own.rows[0].service_id,ids]);
-    if(catalog.rowCount!==ids.length){sendJson(res,400,{ok:false,error:"یکی از خدمات یا قطعات انتخاب‌شده دیگر فعال یا معتبر نیست."});return true;}
+    const catalogIds=[...new Set(requested.filter(x=>!String(x.customTitle||"").trim()).map(x=>Number(x.priceId)).filter(x=>Number.isSafeInteger(x)&&x>0))];
+    const customRows=requested.filter(x=>String(x.customTitle||"").trim());
+    if(catalogIds.length+customRows.length!==requested.length){sendJson(res,400,{ok:false,error:"اقلام فاکتور معتبر نیستند."});return true;}
+    const catalog=await pool.query("SELECT id,item_title,min_price,max_price,currency,note FROM service_prices WHERE service_id=$1 AND is_active=TRUE AND id=ANY($2::bigint[])",[own.rows[0].service_id,catalogIds]);
+    if(catalog.rowCount!==catalogIds.length){sendJson(res,400,{ok:false,error:"یکی از خدمات یا قطعات انتخاب‌شده دیگر فعال یا معتبر نیست."});return true;}
     const byId=new Map(catalog.rows.map(x=>[String(x.id),x]));const lines=[];let total=0;
     for(const item of requested){
-      const price=byId.get(String(Number(item.priceId))),quantity=Number(item.quantity),unitPrice=Number(item.unitPrice);
-      if(!price||!Number.isFinite(quantity)||quantity<=0||quantity>1000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>100000000000){sendJson(res,400,{ok:false,error:"تعداد یا مبلغ یکی از ردیف‌های فاکتور معتبر نیست."});return true;}
-      const min=price.min_price===null?null:Number(price.min_price),max=price.max_price===null?null:Number(price.max_price);
-      if(min!==null&&max!==null&&min===max&&Math.abs(unitPrice-min)>0.01){sendJson(res,400,{ok:false,error:"قیمت این قلم ثابت است و امکان تغییر آن وجود ندارد."});return true;}
-      if((min!==null&&unitPrice<min-0.01)||(max!==null&&unitPrice>max+0.01)){sendJson(res,400,{ok:false,error:"قیمت توافقی باید در محدوده قیمت ثبت‌شده مدیر باشد."});return true;}
+      const customTitle=String(item.customTitle||"").trim(),price=customTitle?null:byId.get(String(Number(item.priceId))),quantity=Number(item.quantity),unitPrice=Number(item.unitPrice);
+      if((!customTitle&&!price)||(customTitle.length>180)||!Number.isFinite(quantity)||quantity<=0||quantity>1000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>100000000000){sendJson(res,400,{ok:false,error:"عنوان، تعداد یا مبلغ یکی از ردیف‌های فاکتور معتبر نیست."});return true;}
+      const min=price&&price.min_price!==null?Number(price.min_price):null,max=price&&price.max_price!==null?Number(price.max_price):null;
+      if(price&&min!==null&&max!==null&&min===max&&Math.abs(unitPrice-min)>0.01){sendJson(res,400,{ok:false,error:"قیمت این قلم ثابت است و امکان تغییر آن وجود ندارد."});return true;}
+      if(price&&((min!==null&&unitPrice<min-0.01)||(max!==null&&unitPrice>max+0.01))){sendJson(res,400,{ok:false,error:"قیمت توافقی باید در محدوده قیمت ثبت‌شده مدیر باشد."});return true;}
       const lineTotal=Math.round(quantity*unitPrice*100)/100;total+=lineTotal;
-      lines.push({priceId:price.id,title:price.item_title,quantity,unitPrice,lineTotal,currency:price.currency||"IRT",pricingMode:min!==null&&max!==null&&min===max?"fixed":"negotiable"});
+      lines.push({...(customTitle?{custom:true,title:customTitle}:{priceId:price.id,title:price.item_title}),quantity,unitPrice,lineTotal,currency:price?.currency||"IRT",pricingMode:customTitle?"manager_review":min!==null&&max!==null&&min===max?"fixed":"negotiable"});
     }
     total=Math.round(total*100)/100;const client=await pool.connect();
     try{
