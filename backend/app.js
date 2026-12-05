@@ -2015,6 +2015,7 @@ const server = http.createServer(async (req, res) => {
           to_regclass('public.sms_settings') IS NOT NULL AS sms_settings,
           to_regclass('public.sms_logs') IS NOT NULL AS sms_logs,
           to_regclass('public.technician_specialties') IS NOT NULL AS technician_specialties,
+          to_regclass('public.technician_service_specialties') IS NOT NULL AS technician_service_specialties,
           to_regclass('public.technician_availability') IS NOT NULL AS technician_availability,
           to_regclass('public.technician_schedule_responses') IS NOT NULL AS technician_schedule_responses,
           to_regclass('public.technician_job_reports') IS NOT NULL AS technician_job_reports,
