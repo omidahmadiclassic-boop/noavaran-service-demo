@@ -671,7 +671,10 @@ if(item.invoice_status==="approved"&&Array.isArray(item.invoice_lines)&&item.inv
  const invoice=document.createElement("details");invoice.style.marginTop="8px";
  const summary=document.createElement("summary");summary.textContent="مشاهده فاکتور تأییدشده";summary.style.cursor="pointer";invoice.appendChild(summary);
  const money=v=>Number(v||0).toLocaleString("fa-IR")+" تومان";
- item.invoice_lines.forEach(line=>{const p=document.createElement("p");p.textContent=(line.title||"قلم خدمت")+" × "+line.quantity+" | "+money(line.lineTotal);p.style.margin="4px 0";invoice.appendChild(p);});
+ let labor=0,parts=0;
+ item.invoice_lines.forEach(line=>{const p=document.createElement("p");const isLabor=line.itemType==="labor";if(isLabor)labor+=Number(line.lineTotal||0);else parts+=Number(line.lineTotal||0);p.textContent=(line.title||"قلم خدمت")+" ("+(isLabor?"اجرت":"قطعه")+") × "+line.quantity+" | "+money(line.lineTotal);p.style.margin="4px 0";invoice.appendChild(p);});
+ const laborText=document.createElement("p");laborText.textContent="جمع اجرت: "+money(labor);invoice.appendChild(laborText);
+ const partsText=document.createElement("p");partsText.textContent="جمع قطعات: "+money(parts);invoice.appendChild(partsText);
  const total=document.createElement("strong");total.textContent="مبلغ نهایی: "+money(item.invoice_total);invoice.appendChild(total);filesTd.appendChild(invoice);
 }
 tr.appendChild(filesTd);tbody.appendChild(tr);});}
