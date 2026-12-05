@@ -48,7 +48,40 @@ function makeAvailabilityEditor(rows=[]){const wrap=node("div",undefined,"grid")
 let myAvailabilityEditor=null;
 async function loadMyAvailability(){const d=await api("/technician/availability");const root=el("myAvailabilityEditor");root.replaceChildren();myAvailabilityEditor=makeAvailabilityEditor(d.availability||[]);root.append(myAvailabilityEditor);}
 el("saveMyAvailability").addEventListener("click",async()=>{try{const availability=myAvailabilityEditor.collect();el("saveMyAvailability").disabled=true;await api("/technician/availability",{method:"POST",body:JSON.stringify({availability})});message("برنامه کاری شما ذخیره شد و از این پس هنگام ارجاع مأموریت بررسی می‌شود.",true);}catch(e){message(e.message);}finally{el("saveMyAvailability").disabled=false;}});
-async function loadJobs(){const d=await api("/technician/jobs");const jobs=d.jobs||[],root=el("jobs");updateTechNotifications(jobs);root.replaceChildren();if(!jobs.length){root.append(node("div","در حال حاضر مأموریتی به شما ارجاع نشده است.","card muted"));return;}jobs.forEach(job=>root.append(renderJob(job)));}
+async function loadJobs(){
+ const d=await api("/technician/jobs"),jobs=d.jobs||[],root=el("jobs");
+ updateTechNotifications(jobs);root.replaceChildren();
+ const groups=[
+  {id:"awaiting",title:"منتظر تأیید زمان مراجعه",items:[]},
+  {id:"manager",title:"زمان جایگزین؛ منتظر بررسی مدیریت",items:[]},
+  {id:"ready",title:"تأییدشده و آماده شروع",items:[]},
+  {id:"progress",title:"در حال انجام",items:[]},
+  {id:"completed",title:"انجام‌شده",items:[]},
+  {id:"cancelled",title:"لغوشده",items:[]}
+ ];
+ jobs.forEach(j=>{
+  let g;
+  if(j.status==="completed")g="completed";
+  else if(j.status==="cancelled")g="cancelled";
+  else if(j.status==="in_progress")g="progress";
+  else if(j.appointment_response==="counter_proposed"&&!j.schedule_approved_at)g="manager";
+  else if(j.fulfillment_type==="workshop_dropoff"||j.schedule_approved_at||j.status==="approved")g="ready";
+  else g="awaiting";
+  groups.find(x=>x.id===g).items.push(j);
+ });
+ if(!jobs.length){root.append(node("div","در حال حاضر مأموریتی به شما ارجاع نشده است.","card muted"));return;}
+ groups.forEach(group=>{
+  const section=node("section",undefined,"card");
+  section.style.cssText="margin:16px 0;padding:14px";
+  const heading=node("div",undefined,"jobhead");
+  const title=node("h3",group.title);title.style.margin="0";
+  const count=node("span",new Intl.NumberFormat("fa-IR").format(group.items.length)+" مأموریت","pill");
+  heading.append(title,count);section.append(heading);
+  if(!group.items.length)section.append(node("p","مأموریتی در این دسته وجود ندارد.","muted"));
+  else group.items.forEach(job=>section.append(renderJob(job)));
+  root.append(section);
+ });
+}
 function renderJob(j){
  const card=node("article",undefined,"card"),head=node("div",undefined,"jobhead"),title=node("h3",j.service_title||"درخواست خدمات","jobtitle"),pill=node("span",status(j.status),"pill");head.append(title,pill);card.append(head);
  const details=node("div",undefined,"detail");
