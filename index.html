@@ -254,6 +254,16 @@ body.dark #account .account-panel p button#showLoginForm{
 
 
 .contact-action{display:inline-flex;align-self:center;margin-top:8px;padding:8px 14px;border-radius:9px;background:#e4f8f8;color:#087f8b;font-size:13px;font-weight:700}.contact-card p{min-height:24px}.contact-card{cursor:pointer;transition:transform .2s,box-shadow .2s}.contact-card:hover{transform:translateY(-3px);box-shadow:0 12px 28px #0a315020}body.dark .contact-action{background:#173e4b;color:#8ee4e5}\n.seo-links{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:26px auto 0}.seo-links a{display:inline-flex;padding:8px 13px;border:1px solid #c8dce7;border-radius:999px;background:#fff;color:#0d4960;font-size:13px;font-weight:bold}.seo-links a:hover{border-color:#12b8c5;color:#087f8b}body.dark .seo-links a{background:#14283a;border-color:#36566d;color:#bceff0}.customer-bell{position:relative;display:inline-grid;place-items:center;width:42px;height:42px;padding:0;border-radius:50%;background:linear-gradient(145deg,#e5f4f8,#b8d5e1);color:#12334d;border:1px solid #b9dce1;box-shadow:0 4px 12px #10283f18;cursor:pointer}.customer-bell svg{width:21px;height:21px}.customer-bell-count{position:absolute;top:-5px;left:-5px;min-width:19px;height:19px;padding:0 4px;border-radius:20px;background:#d94343;color:#fff;font-size:11px;line-height:19px;text-align:center;border:2px solid #fff}body.dark .customer-bell{background:linear-gradient(145deg,#20c5cb,#087f8b);color:#061b2b;border-color:#fff}.floating-actions{position:fixed;right:22px;bottom:22px;z-index:90;display:flex;flex-direction:column;gap:11px}.floating-action{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#20c5cb,#079aa9);color:#062238;border:1px solid #b5ffff;box-shadow:0 8px 24px #061b3580;transition:transform .2s,box-shadow .2s,filter .2s}.floating-action:hover{transform:translateY(-3px) scale(1.04);box-shadow:0 12px 30px #061b3599;filter:brightness(1.06)}.floating-action svg{width:25px;height:25px;display:block}.floating-action.support{background:linear-gradient(145deg,#e8f1f7,#b9d1df);color:#12334d;border-color:#fff}.floating-action:focus-visible{outline:3px solid #f0a85a;outline-offset:4px}.floating-action-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}body.dark .floating-action{background:linear-gradient(145deg,#d9e8ef,#a8c2d0);color:#071b35;border-color:#fff}body.dark .floating-action.support{background:linear-gradient(145deg,#20c5cb,#087f8b);color:#061b2b}@media(max-width:520px){.floating-actions{right:14px;bottom:16px;gap:9px}.floating-action{width:50px;height:50px;box-shadow:0 7px 20px #061b3599}.floating-action svg{width:23px;height:23px}}\n
+/* Reliable mobile quick-access menu */
+@media(max-width:800px){
+  header{position:sticky!important;top:0!important;z-index:5000!important}
+  header .nav{position:relative!important}
+  header .links{display:none!important;position:fixed!important;top:76px!important;right:12px!important;left:12px!important;flex-direction:column!important;align-items:stretch!important;gap:4px!important;padding:12px!important;margin:0!important;background:#071b35!important;border:1px solid #31516b!important;border-radius:14px!important;box-shadow:0 18px 40px #00132688!important;max-height:calc(100dvh - 92px)!important;overflow-y:auto!important;z-index:99999!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+  header .links.open{display:flex!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important}
+  header .links a{display:flex!important;align-items:center!important;min-height:46px!important;padding:10px 14px!important;border-radius:9px!important;color:#f2f8fc!important;text-decoration:none!important}
+  header .links a:active,header .links a:hover{background:#123b5a!important;color:#55d5dc!important}
+  header .menu{display:inline-flex!important;align-items:center!important;justify-content:center!important;min-width:44px!important;min-height:44px!important;position:relative!important;z-index:100000!important}
+}
 /* Mobile-safe theme and navigation behavior */
 @media(max-width:800px){
   header{z-index:100}
@@ -374,9 +384,12 @@ const mobileLinks=document.getElementById("links");
 menuButton.setAttribute("aria-expanded","false");
 menuButton.setAttribute("aria-controls","links");
 menuButton.setAttribute("aria-label",lang==="fa"?"باز کردن منو":"Open menu");
-menuButton.addEventListener("click",()=>{
+menuButton.addEventListener("click",(event)=>{
+  event.preventDefault();
+  event.stopPropagation();
   const opening=!mobileLinks.classList.contains("open");
   mobileLinks.classList.toggle("open",opening);
+  mobileLinks.setAttribute("aria-hidden",String(!opening));
   menuButton.setAttribute("aria-expanded",String(opening));
   menuButton.textContent=opening?"✕":"☰";
   menuButton.setAttribute("aria-label",opening?(lang==="fa"?"بستن منو":"Close menu"):(lang==="fa"?"باز کردن منو":"Open menu"));
