@@ -400,17 +400,38 @@ function localServiceImageForTitle(title){
 }
 function serviceDisplayCopy(title,description,isEnglish=false){
  const t=String(title||"").trim(),d=String(description||"").trim();
- if(isEnglish){
-  const rules=[
-   [/refrigerator|fridge/i,"Home & industrial refrigerators"],[/cold.?room|cold.?storage/i,"Industrial cold rooms"],[/air.?condition|hvac/i,"Air conditioning systems"],[/compressor/i,"Screw & piston compressors"],[/air.?dryer|refrigerated.?dryer/i,"Refrigerated air dryers"],[/gas.?appliance|cooker|water.?heater/i,"Gas appliances"],[/washing.?machine|washer/i,"Washing machines"],[/electric.?oven|hood|toaster/i,"Electric ovens, hoods & toasters"],[/packaging|flow.?pack|sachet/i,"Packaging machinery"],[/sink|washbasin/i,"Sinks & washbasins"],[/boiler/i,"Industrial boilers"],[/water.?treatment/i,"Industrial water treatment"],[/control.?panel|electrical.?panel/i,"Industrial control panels"],[/plumbing.?fixture|building.?fitting/i,"Building fixtures & fittings"]
-  ];
-  for(const [re,name] of rules)if(re.test(t))return [name,d];
-  return [t,d];
- }
- const rules=[
-  [/یخچال/,"یخچال خانگی و صنعتی"],[/سردخانه/,"سردخانه صنعتی"],[/کولر گازی|تهویه/,"کولر گازی"],[/کمپرسور/,"کمپرسورهای اسکرو و پیستونی"],[/درایر/,"درایرهای تبریدی"],[/گازسوز|اجاق گاز|آبگرمکن/,"لوازم خانگی گازسوز"],[/لباسشویی/,"ماشین لباسشویی"],[/فر برقی|هود|توستر/,"فر برقی، هود و توستر"],[/بسته‌بندی|بسته بندی|پیلوپک|ساشه/,"ماشین‌آلات بسته‌بندی"],[/سینک|روشویی/,"سینک و روشویی"],[/بویلر/,"بویلر صنعتی"],[/تصفیه آب/,"تصفیه آب صنعتی"],[/تابلو برق/,"تابلو برق صنعتی"],[/شیرآلات|اتصالات ساختمانی|تجهیزات ساختمانی/,"تجهیزات و اتصالات ساختمانی"]
+ const rules=isEnglish?[
+  [/refrigerator|fridge/i,"Home & industrial refrigerators","Installation, commissioning, periodic servicing, fault diagnosis and repair of domestic, commercial and industrial refrigerators and freezers."],
+  [/cold.?room|cold.?storage/i,"Industrial cold rooms","Installation, commissioning, servicing, troubleshooting and repair of cold rooms and refrigeration equipment."],
+  [/air.?condition|hvac/i,"Air conditioning systems","Installation, commissioning, periodic servicing, troubleshooting and repair of air conditioners and ventilation systems."],
+  [/compressor/i,"Screw & piston compressors","Installation, commissioning, overhaul, servicing, troubleshooting and repair of industrial screw and piston compressors."],
+  [/air.?dryer|refrigerated.?dryer/i,"Refrigerated air dryers","Installation, commissioning, servicing, troubleshooting and repair of refrigerated air dryers and compressed-air equipment."],
+  [/gas.?appliance|cooker|water.?heater/i,"Gas appliances","Installation, setup, periodic servicing, troubleshooting and repair of cookers, ovens, heaters and water heaters."],
+  [/washing.?machine|washer/i,"Washing machines","Installation, setup, servicing, fault diagnosis and repair of domestic and commercial washing machines."],
+  [/electric.?oven|hood|toaster/i,"Electric ovens, hoods & toasters","Installation, setup, servicing, troubleshooting and repair of electric kitchen appliances."],
+  [/packaging|flow.?pack|sachet/i,"Packaging machinery","Installation, commissioning, setup, servicing, troubleshooting and repair of volumetric, weighing, sachet and flow-pack packaging machines."],
+  [/sink|washbasin/i,"Sinks & washbasins","Installation, removal, replacement and fitting of kitchen sinks and washbasins."],
+  [/boiler/i,"Industrial boilers","Installation, commissioning, servicing, troubleshooting and repair of industrial boilers."],
+  [/water.?treatment/i,"Industrial water treatment","Installation, commissioning, setup, servicing and repair of industrial water-treatment systems."],
+  [/control.?panel|electrical.?panel/i,"Industrial control panels","Design, fabrication, installation, commissioning, servicing and repair of industrial electrical control panels."],
+  [/plumbing.?fixture|building.?fitting/i,"Building fixtures & fittings","Installation, replacement, fitting and servicing of plumbing fixtures and related building fittings."]
+ ]:[
+  [/یخچال/,"یخچال خانگی و صنعتی","نصب، راه‌اندازی، سرویس دوره‌ای، عیب‌یابی و تعمیر انواع یخچال و فریزر خانگی، فروشگاهی و صنعتی."],
+  [/سردخانه/,"سردخانه صنعتی","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر سردخانه‌ها و تجهیزات برودتی."],
+  [/کولر گازی|تهویه/,"کولر گازی","نصب، راه‌اندازی، سرویس دوره‌ای، عیب‌یابی و تعمیر انواع کولر گازی و سیستم‌های تهویه مطبوع."],
+  [/کمپرسور/,"کمپرسورهای اسکرو و پیستونی","نصب، راه‌اندازی، اورهال، سرویس، عیب‌یابی و تعمیر تخصصی کمپرسورهای صنعتی اسکرو و پیستونی."],
+  [/درایر/,"درایرهای تبریدی","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر درایرهای تبریدی و تجهیزات هوای فشرده."],
+  [/گازسوز|اجاق گاز|آبگرمکن/,"لوازم خانگی گازسوز","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر اجاق گاز، فر، بخاری و آبگرمکن."],
+  [/لباسشویی/,"ماشین لباسشویی","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر انواع ماشین لباسشویی خانگی و صنعتی."],
+  [/فر برقی|هود|توستر/,"فر برقی، هود و توستر","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر انواع لوازم برقی آشپزخانه."],
+  [/بسته‌بندی|بسته بندی|پیلوپک|ساشه/,"ماشین‌آلات بسته‌بندی","نصب، راه‌اندازی، تنظیم، سرویس، عیب‌یابی و تعمیر دستگاه‌های حجمی، توزین‌دار، ساشه و پیلوپک."],
+  [/سینک|روشویی/,"سینک و روشویی","نصب، بازکردن، تعویض و آب‌بندی انواع سینک ظرفشویی و روشویی."],
+  [/بویلر/,"بویلر صنعتی","نصب، راه‌اندازی، سرویس، عیب‌یابی و تعمیر بویلرهای صنعتی."],
+  [/تصفیه آب/,"تصفیه آب صنعتی","نصب، راه‌اندازی، تنظیم، سرویس و تعمیر دستگاه‌های تصفیه آب صنعتی."],
+  [/تابلو برق/,"تابلو برق صنعتی","طراحی، ساخت، نصب، راه‌اندازی، سرویس و تعمیر تابلوهای برق صنعتی."],
+  [/شیرآلات|اتصالات ساختمانی|تجهیزات ساختمانی/,"تجهیزات و اتصالات ساختمانی","نصب، تعویض، اتصال و سرویس شیرآلات و تجهیزات مرتبط با خدمات تأسیساتی."]
  ];
- for(const [re,name] of rules)if(re.test(t))return [name,d];
+ for(const [re,name,fullDescription] of rules)if(re.test(t))return [name,fullDescription];
  return [t,d];
 }
 let lang="fa";const cards=document.getElementById("serviceCards"),select=document.getElementById("serviceSelect");
