@@ -1148,18 +1148,25 @@ async function handleAdminRoutes(req,res,pathName) {
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/workshop-settings")){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را تغییر دهد."});return true;}
-    const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours')");
+    const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours','workshop_latitude','workshop_longitude')");
     const values=Object.fromEntries(q.rows.map(x=>[x.setting_key,x.setting_value]));
-    sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??""}});return true;
+    sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??"",latitude:values.workshop_latitude??"",longitude:values.workshop_longitude??""}});return true;
+  }
+  if(req.method==="DELETE"&&pathName.endsWith("/admin/workshop-settings")){
+    if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را حذف کند."});return true;}
+    await pool.query("DELETE FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours','workshop_latitude','workshop_longitude')");
+    await audit("workshop_settings_deleted","app_settings",null,{});
+    sendJson(res,200,{ok:true,message:"اطلاعات و موقعیت کارگاه حذف شد."});return true;
   }
   if(req.method==="POST"&&pathName.endsWith("/admin/workshop-settings")){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند اطلاعات کارگاه را تغییر دهد."});return true;}
     const d=JSON.parse(await readBody(req)||"{}"),address=String(d.address||"").trim(),hours=String(d.hours||"").trim();
-    if(address.length>1000||hours.length>500){sendJson(res,400,{ok:false,error:"اطلاعات کارگاه بیش از حد طولانی است."});return true;}
-    await pool.query("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES('workshop_address',$1::jsonb,NOW()),('workshop_hours',$2::jsonb,NOW()) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=NOW()",
-      [JSON.stringify(address),JSON.stringify(hours)]);
-    await audit("workshop_settings_updated","app_settings",null,{address,hours});
-    sendJson(res,200,{ok:true,message:"اطلاعات کارگاه ذخیره شد."});return true;
+    const latitude=d.latitude===""||d.latitude==null?null:Number(d.latitude),longitude=d.longitude===""||d.longitude==null?null:Number(d.longitude);
+    if(address.length>1000||hours.length>500||((latitude===null)!==(longitude===null))||(latitude!==null&&(!Number.isFinite(latitude)||latitude < -90||latitude > 90))||(longitude!==null&&(!Number.isFinite(longitude)||longitude < -180||longitude > 180))){sendJson(res,400,{ok:false,error:"نشانی، ساعت کاری یا مختصات جغرافیایی معتبر نیست. طول و عرض جغرافیایی باید با هم ثبت شوند."});return true;}
+    await pool.query("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES('workshop_address',$1::jsonb,NOW()),('workshop_hours',$2::jsonb,NOW()),('workshop_latitude',$3::jsonb,NOW()),('workshop_longitude',$4::jsonb,NOW()) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=NOW()",
+      [JSON.stringify(address),JSON.stringify(hours),JSON.stringify(latitude),JSON.stringify(longitude)]);
+    await audit("workshop_settings_updated","app_settings",null,{address,hours,latitude,longitude});
+    sendJson(res,200,{ok:true,message:"اطلاعات و موقعیت کارگاه ذخیره شد."});return true;
   }
   if(req.method==="GET"&&pathName.endsWith("/admin/sms-settings")){
     if(admin.role!=="owner"){sendJson(res,403,{ok:false,error:"فقط مدیر اصلی می‌تواند تنظیمات پیامک را ببیند."});return true;}
@@ -2003,9 +2010,9 @@ const server = http.createServer(async (req, res) => {
   }
   if(req.method==="GET"&&pathName.endsWith("/v1/workshop-info")){
     try{
-      const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours')");
+      const q=await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('workshop_address','workshop_hours','workshop_latitude','workshop_longitude')");
       const values=Object.fromEntries(q.rows.map(x=>[x.setting_key,x.setting_value]));
-      return sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??""}});
+      return sendJson(res,200,{ok:true,workshop:{address:values.workshop_address??"",hours:values.workshop_hours??"",latitude:values.workshop_latitude??"",longitude:values.workshop_longitude??""}});
     }catch(err){return sendJson(res,500,{ok:false,error:"اطلاعات کارگاه در دسترس نیست."});}
   }
   if (req.method==="GET" && pathName.endsWith("/v1/services")) {
